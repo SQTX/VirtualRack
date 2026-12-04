@@ -1,0 +1,5 @@
+# uklady szaf uzytkownika (dane, nie kod)
+data/
+__pycache__/
+*.pyc
+.DS_Store

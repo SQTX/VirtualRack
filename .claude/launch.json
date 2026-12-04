@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "virtualrack",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "virtualrack", "--port", "8770", "--data", "data/preview-layout.json"],
+      "port": 8770
+    }
+  ]
+}
