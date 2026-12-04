@@ -96,6 +96,7 @@ function findDevice(id) {
   return null;
 }
 const cableOf = id => CABLES.find(c => c.id === id) || CABLES[0];
+const linkColor = l => l.color || cableOf(l.type).color;  // własny kolor albo kolor rodzaju kabla
 const linkAt = (devId, portId) => state.links.find(l => [l.a, l.b].some(e => e.dev === devId && e.port === portId));
 const otherEnd = (l, devId, portId) => (l.a.dev === devId && l.a.port === portId ? l.b : l.a);
 const portLabel = (d, portId) => (d.ports && d.ports[portId] && d.ports[portId].label) || '';
@@ -142,9 +143,17 @@ function linkPath(a, b) {
   const dx = b.x - a.x;
   if (Math.abs(dx) < 60) {  // ta sama kolumna: łuk wybrzuszony w bok, żeby nie zlał się z urządzeniami
     const off = 30 + Math.abs(b.y - a.y) * 0.15;
-    return `M${a.x},${a.y} C${a.x + off},${a.y} ${b.x + off},${b.y} ${b.x},${b.y}`;
+    return bezier(a, [a.x + off, a.y], [b.x + off, b.y], b);
   }
-  return `M${a.x},${a.y} C${a.x + dx / 2},${a.y} ${b.x - dx / 2},${b.y} ${b.x},${b.y}`;
+  return bezier(a, [a.x + dx / 2, a.y], [b.x - dx / 2, b.y], b);
+}
+
+// ścieżka + jej środek (tam trafia nazwa połączenia)
+function bezier(a, c1, c2, b) {
+  return {
+    d: `M${a.x},${a.y} C${c1.join(',')} ${c2.join(',')} ${b.x},${b.y}`,
+    mid: [(a.x + 3 * c1[0] + 3 * c2[0] + b.x) / 8, (a.y + 3 * c1[1] + 3 * c2[1] + b.y) / 8],
+  };
 }
 
 // Prowadzenie bokiem szafy: z portu poziomo do kanału przy krawędzi widoku, kanałem w pionie
@@ -162,29 +171,34 @@ function sidePath(a, b, lanes, floorY) {
     const ca = right(a.vi), cb = views[b.vi].x - GUT - 4 - lane('l' + b.vi), ty = floorY + 12 + lane('floor');
     pts = [[a.x, a.y], [ca, a.y], [ca, ty], [cb, ty], [cb, b.y], [b.x, b.y]];
   }
-  return 'M' + pts.map(p => p.join(',')).join(' L');
+  const k = pts.length / 2 - 1;  // środkowy odcinek: kanał pionowy albo koryto
+  return {
+    d: 'M' + pts.map(p => p.join(',')).join(' L'),
+    mid: [(pts[k][0] + pts[k + 1][0]) / 2, (pts[k][1] + pts[k + 1][1]) / 2],
+  };
 }
 
 function linksSvg() {
   let o = '';
   const lanes = {}, floorY = Math.max(...views.map(v => v.y + v.h));
   for (const l of state.links) {
-    const c = cableOf(l.type), a = linkAnchor(l.a);
+    const c = cableOf(l.type), color = esc(linkColor(l)), a = linkAnchor(l.a);
     if (!a) continue;
     const sel = selected && selected.kind === 'link' && selected.linkId === l.id;
     let body;
     if (l.b.ext !== undefined) {
-      body = `<circle class="lhit" cx="${a.x}" cy="${a.y}" r="8"/><circle cx="${a.x}" cy="${a.y}" r="${sel ? 5 : 3.5}" fill="${c.color}" stroke="#fff"/>`
-        + `<text class="ext" x="${a.x + 6}" y="${a.y - 5}">${esc(trunc(l.b.ext, 18))}</text>`;
+      body = `<circle class="lhit" cx="${a.x}" cy="${a.y}" r="8"/><circle cx="${a.x}" cy="${a.y}" r="${sel ? 5 : 3.5}" fill="${color}" stroke="#fff"/>`
+        + `<text class="ext" x="${a.x + 6}" y="${a.y - 5}">${esc(trunc(l.name ? `${l.name}: ${l.b.ext}` : l.b.ext, 26))}</text>`;
     } else {
       const b = linkAnchor(l.b);
       if (!b) continue;
-      const path = routeSide ? sidePath(a, b, lanes, floorY) : linkPath(a, b), w = (c.width || 2) + (sel ? 2 : 0);
+      const { d: path, mid } = routeSide ? sidePath(a, b, lanes, floorY) : linkPath(a, b), w = (c.width || 2) + (sel ? 2 : 0);
       body = `<path class="lhit" d="${path}"/><path class="halo" d="${path}" stroke-width="${w + 2}"/>`
-        + `<path class="vis" d="${path}" stroke="${c.color}" stroke-width="${w}"${c.dash ? ` stroke-dasharray="${c.dash}"` : ''}/>`
-        + [a, b].map(q => `<circle cx="${q.x}" cy="${q.y}" r="2.6" fill="${c.color}" stroke="#fff" stroke-width=".8"/>`).join('');
+        + `<path class="vis" d="${path}" stroke="${color}" stroke-width="${w}"${c.dash ? ` stroke-dasharray="${c.dash}"` : ''}/>`
+        + [a, b].map(q => `<circle cx="${q.x}" cy="${q.y}" r="2.6" fill="${color}" stroke="#fff" stroke-width=".8"/>`).join('')
+        + (l.name ? `<text class="ext lname" x="${mid[0]}" y="${mid[1] - 4}" text-anchor="middle">${esc(trunc(l.name, 26))}</text>` : '');
     }
-    o += `<g class="link" data-link="${esc(l.id)}"><title>${esc(`${endText(l.a)} ↔ ${endText(l.b)} · ${c.name}`)}</title>${body}</g>`;
+    o += `<g class="link" data-link="${esc(l.id)}"><title>${esc(`${l.name ? l.name + ': ' : ''}${endText(l.a)} ↔ ${endText(l.b)} · ${c.name}`)}</title>${body}</g>`;
   }
   return o;
 }
@@ -307,8 +321,17 @@ function renderProps() {
       <div class="field"><span>Połączenie – koniec A</span><b>${esc(endText(l.a))}</b></div>
       <div class="field"><span>Koniec B${l.b.ext !== undefined ? ' (końcówka spoza szafy)' : ''}</span><b>${esc(endText(l.b))}</b></div>
       <label class="field"><span>Kabel</span><select id="p-ltype">${usable.map(c => `<option value="${c.id}"${c.id === l.type ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="field"><span>Nazwa połączenia</span><input id="p-lname" type="text" maxlength="60" placeholder="np. uplink-1, K-0147" value="${esc(l.name || '')}"></label>
+      <div class="field row"><span>Kolor</span><input id="p-lcolor" type="color" value="${esc(linkColor(l))}">
+        <button id="p-lcolor-reset"${l.color ? '' : ' disabled'} title="Wróć do koloru rodzaju kabla">Domyślny</button></div>
       <button id="p-del" class="danger">Usuń połączenie</button>`;
     document.getElementById('p-ltype').onchange = e => mutate(() => { l.type = e.target.value; });
+    document.getElementById('p-lname').onchange = e => mutate(() => {
+      const v = e.target.value.trim();
+      if (v) l.name = v; else delete l.name;
+    });
+    document.getElementById('p-lcolor').onchange = e => mutate(() => { l.color = e.target.value; });
+    document.getElementById('p-lcolor-reset').onclick = () => mutate(() => { delete l.color; });
     document.getElementById('p-del').onclick = deleteSelected;
     return;
   }
@@ -355,8 +378,8 @@ function renderProps() {
   if (conns.length) {
     document.getElementById('p-conns').innerHTML = `<h2>Połączenia (${conns.length})</h2>` + conns.map(l => {
       const mine = l.a.dev === d.id ? l.a : l.b, p = dvPorts(d)[mine.port];
-      return `<div class="conn" data-link="${esc(l.id)}" title="${esc(cableOf(l.type).name)}"><i class="swatch" style="background:${cableOf(l.type).color}"></i>`
-        + `<span><b>${esc(p ? p.name : mine.port)}</b> → ${esc(endText(otherEnd(l, mine.dev, mine.port)))}</span></div>`;
+      return `<div class="conn" data-link="${esc(l.id)}" title="${esc(cableOf(l.type).name)}"><i class="swatch" style="background:${esc(linkColor(l))}"></i>`
+        + `<span><b>${esc(p ? p.name : mine.port)}</b> → ${esc(endText(otherEnd(l, mine.dev, mine.port)))}${l.name ? ` <i>(${esc(l.name)})</i>` : ''}</span></div>`;
     }).join('');
     document.getElementById('p-conns').onclick = e => {
       const el = e.target.closest('.conn');
@@ -468,6 +491,8 @@ function normalize(data) {
       a: { dev: l.a.dev, port: l.a.port },
       b: typeof l.b.ext === 'string' ? { ext: l.b.ext } : { dev: l.b.dev, port: l.b.port },
       type: l.type,
+      ...(typeof l.name === 'string' && l.name.trim() ? { name: l.name.trim().slice(0, 60) } : {}),
+      ...(/^#[0-9a-fA-F]{6}$/.test(l.color) ? { color: l.color } : {}),
     }));
   return { racks, links };
 }

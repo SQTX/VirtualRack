@@ -320,7 +320,7 @@ function dvRender() {
   dvEl('dv-stage').querySelectorAll('.pt').forEach(g => {
     const id = g.dataset.port, link = linkAt(d.id, id), label = portLabel(d, id);
     if (label) g.classList.add('lab');
-    if (link) { g.classList.add('linked'); g.querySelector('.hit').style.stroke = cableOf(link.type).color; }
+    if (link) { g.classList.add('linked'); g.querySelector('.hit').style.stroke = linkColor(link); }
     if (pending && pending.dev === d.id && pending.port === id) g.classList.add('pend');
     if (id === dvSel) g.classList.add('sel');
     g.querySelector('title').textContent = ports[id].name + (label ? ` – ${label}` : '')
@@ -357,7 +357,10 @@ function dvRenderPort(d, ports) {
     const usable = cables.filter(c => linkAllows(link, c));
     html += `<div class="field row"><span>Połączono z</span><b>${esc(endText(otherEnd(link, d.id, p.id)))}</b></div>`
       + `<div class="field row"><span>Kabel</span><select id="dv-type">${dvCableOptions(usable, link.type)}</select>`
-      + `<button id="dv-unlink" class="danger">Rozłącz</button></div>`;
+      + `<button id="dv-unlink" class="danger">Rozłącz</button></div>`
+      + `<div class="field row"><span>Nazwa</span><input id="dv-lname" type="text" maxlength="60" placeholder="nazwa połączenia, np. uplink-1" value="${esc(link.name || '')}">`
+      + `<input id="dv-lcolor" type="color" title="Kolor kabla" value="${esc(linkColor(link))}">`
+      + `<button id="dv-lcolor-reset"${link.color ? '' : ' disabled'} title="Wróć do koloru rodzaju kabla">Domyślny</button></div>`;
   } else {
     const cur = dvCable[p.kind] || cables[0].id;
     html += `<div class="field row"><span>Kabel</span><select id="dv-type">${dvCableOptions(cables, cur)}</select>`
@@ -375,6 +378,12 @@ function dvRenderPort(d, ports) {
   const typeSel = dvEl('dv-type');
   if (link) {
     typeSel.onchange = () => mutate(() => { link.type = typeSel.value; });
+    dvEl('dv-lname').onchange = e => mutate(() => {
+      const v = e.target.value.trim();
+      if (v) link.name = v; else delete link.name;
+    });
+    dvEl('dv-lcolor').onchange = e => mutate(() => { link.color = e.target.value; });
+    dvEl('dv-lcolor-reset').onclick = () => mutate(() => { delete link.color; });
     dvEl('dv-unlink').onclick = () => { dvNote = ''; mutate(() => { state.links = state.links.filter(l => l !== link); }); };
   } else {
     typeSel.onchange = () => { dvCable[p.kind] = typeSel.value; };
@@ -399,12 +408,12 @@ function dvRenderPort(d, ports) {
 function dvRenderTable(d, ports) {
   const rows = Object.values(ports).filter(p => portLabel(d, p.id) || linkAt(d.id, p.id));
   if (!rows.length) { dvEl('dv-table').innerHTML = ''; return; }
-  dvEl('dv-table').innerHTML = '<table><thead><tr><th>Port</th><th>Etykieta</th><th>Połączenie</th><th>Kabel</th></tr></thead><tbody>'
+  dvEl('dv-table').innerHTML = '<table><thead><tr><th>Port</th><th>Etykieta</th><th>Połączenie</th><th>Kabel</th><th>Nazwa</th></tr></thead><tbody>'
     + rows.map(p => {
       const link = linkAt(d.id, p.id), c = link && cableOf(link.type);
       return `<tr data-port="${esc(p.id)}"${p.id === dvSel ? ' class="sel"' : ''}><td>${esc(p.name)}</td><td>${esc(portLabel(d, p.id))}</td>`
         + `<td>${link ? esc(endText(otherEnd(link, d.id, p.id))) : ''}</td>`
-        + `<td>${c ? `<i class="swatch" style="background:${c.color}"></i>${esc(c.name)}` : ''}</td></tr>`;
+        + `<td>${c ? `<i class="swatch" style="background:${esc(linkColor(link))}"></i>${esc(c.name)}` : ''}</td><td>${link ? esc(link.name || '') : ''}</td></tr>`;
     }).join('') + '</tbody></table>';
 }
 

@@ -49,8 +49,30 @@ class LayoutStore:
             os.replace(tmp, self.path)
 
 
-def _make_handler(store: LayoutStore) -> type[BaseHTTPRequestHandler]:
+LOOPBACK_NAMES = {"localhost", "127.0.0.1", "[::1]"}
+
+
+def _host_name(value: str) -> str:
+    """Nazwa hosta z naglowka Host/Origin, bez portu i schematu, malymi literami."""
+    value = value.strip().lower().split("://", 1)[-1].split("/", 1)[0]
+    if value.startswith("["):  # IPv6: [::1]:8765
+        return value.split("]", 1)[0] + "]"
+    return value.rsplit(":", 1)[0] if ":" in value else value
+
+
+def _make_handler(store: LayoutStore, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        def _trusted(self) -> bool:
+            """Ochrona przed DNS rebinding i zapisem z obcej strony WWW.
+
+            Przegladarka odwiedzajaca zlosliwa strone moze strzelac w localhost. Taki request
+            ma Host (rebinding) albo Origin (cross-site) spoza dozwolonych nazw - odrzucamy go.
+            """
+            if _host_name(self.headers.get("Host", "")) not in allowed_hosts:
+                return False
+            origin = self.headers.get("Origin")
+            return origin is None or _host_name(origin) in allowed_hosts
+
         def _send(self, status: int, body: bytes, content_type: str) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
@@ -64,6 +86,9 @@ def _make_handler(store: LayoutStore) -> type[BaseHTTPRequestHandler]:
                        "application/json; charset=utf-8")
 
         def do_GET(self) -> None:  # noqa: N802
+            if not self._trusted():
+                self._send_json(403, {"error": "forbidden host"})
+                return
             path = self.path.split("?", 1)[0]
             if path == "/api/layout":
                 self._send_json(200, store.load())
@@ -76,6 +101,9 @@ def _make_handler(store: LayoutStore) -> type[BaseHTTPRequestHandler]:
             self._send(200, file.read_bytes(), CONTENT_TYPES[match.group(2)])
 
         def do_PUT(self) -> None:  # noqa: N802
+            if not self._trusted():
+                self._send_json(403, {"error": "forbidden host"})
+                return
             if self.path.split("?", 1)[0] != "/api/layout":
                 self._send_json(404, {"error": "not found"})
                 return
@@ -100,5 +128,15 @@ def _make_handler(store: LayoutStore) -> type[BaseHTTPRequestHandler]:
 
 
 def make_server(host: str = "127.0.0.1", port: int = 8765,
-                data_path: str | os.PathLike = "data/layout.json") -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), _make_handler(LayoutStore(data_path)))
+                data_path: str | os.PathLike = "data/layout.json",
+                allowed_hosts: set[str] | None = None) -> ThreadingHTTPServer:
+    """Tworzy serwer edytora.
+
+    allowed_hosts: nazwy, pod ktorymi serwer wolno odwiedzac (naglowek Host). Domyslnie
+    localhost/127.0.0.1/[::1] oraz adres, na ktorym serwer nasluchuje. Przy wystawieniu pod
+    wlasna nazwa (np. za reverse proxy) trzeba ja tu podac.
+    """
+    hosts = {h.lower() for h in (allowed_hosts or set())} | LOOPBACK_NAMES
+    if host not in ("", "0.0.0.0", "::"):
+        hosts.add(f"[{host}]" if ":" in host else host.lower())
+    return ThreadingHTTPServer((host, port), _make_handler(LayoutStore(data_path), hosts))
