@@ -44,6 +44,8 @@ Wszystko zapisuje się automatycznie do pliku z `--data` (domyślnie `data/layou
 - Serwerownie jako osobne projekty, w każdej dowolna liczba szaf o wybranej wysokości (U)
 - Urządzenia przeciągane z palety na sloty; widok przodu i (opcjonalnie) tyłu szafy
 - Gotowe modele (Cisco, Dell, Fortinet, APC, Eaton, HPE, MikroTik, Ubiquiti, Synology) i urządzenia ogólne
+- Małe urządzenia spoza formatu 19″ (Raspberry Pi 5, mini PC, mały switch, modem…) kładzione na półce – najpierw wstaw półkę, mieści 4 miejsca
+- Powiększanie widoku i przycisk „Dopasuj” pokazujący cały rysunek naraz
 - Dwuklik na urządzeniu: widok fizyczny z portami, etykietami portów i diodami
 - Połączenia między portami i do końcówek spoza szafy, różne rodzaje kabli, nazwy i kolory
 - Plan pomieszczenia z góry: rozmiar pokoju, ustawianie i obracanie szaf, kable między szafami z szacowaną długością
@@ -51,7 +53,7 @@ Wszystko zapisuje się automatycznie do pliku z `--data` (domyślnie `data/layou
 - Pola inwentarzowe urządzeń (hostname, IP, numer seryjny, właściciel, gwarancja, notatki) i wyszukiwarka po wszystkich serwerowniach
 - Eksport: raport do druku / PDF, etykiety kabli, CSV (urządzenia, połączenia), SVG, JSON; import JSON
 
-Skróty: `Delete` – usuń zaznaczone, `Ctrl+Z` – cofnij, `R` – obróć szafę na planie, `Esc` – zamknij okno / anuluj.
+Skróty: `Delete` – usuń zaznaczone, `Ctrl+Z` – cofnij, `R` – obróć szafę na planie, `+` / `−` – powiększenie, `0` – pokaż cały rysunek, `Ctrl` + kółko myszy – powiększanie wokół kursora, `Esc` – zamknij okno / anuluj.
 
 ## Osadzanie we własnym programie
 

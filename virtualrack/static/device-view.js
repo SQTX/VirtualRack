@@ -28,6 +28,13 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 .tiny{font-size:8px;fill:#3e4852}
 .tiny.inv{fill:#dfe4e9}
 .note{font-size:12px;fill:#6b7785;font-style:italic}
+.dv-kid{cursor:pointer}
+.dv-kid .kbody{stroke:#3e4852;stroke-width:1.2}
+.dv-kid:hover .kbody{stroke:#3b82f6;stroke-width:2.5}
+.dv-kid .klabel{font-size:9px;font-weight:600}
+.dv-kid .kinner{pointer-events:none}
+.kpt .hit{fill:transparent;stroke:none}
+.kfree{fill:#fff;fill-opacity:.55;stroke:#8a949e;stroke-dasharray:4 3}
 .onDark .tiny{fill:#dfe4e9}
 .onDark .note{fill:#c3cbd3}
 .onDark .port{stroke:#8793a0}
@@ -259,12 +266,12 @@ function dvFlow(items, H, ctx) {
 }
 
 // ---------- Model urządzenia i jego porty ----------
-function dvModelOf(d) { return MODEL_BY_ID[d.model] || genericModel(d.type, d.height); }
+function dvModelOf(d) { return (d.type === 'small' && SMALL_BY_KIND[d.kind]) || MODEL_BY_ID[d.model] || genericModel(d.type, d.height); }
 
 const dvPortCache = {};
 // { idPortu: {id, name, kind, face, x, y} } - położenie w układzie rysunku panelu
 function dvPorts(d) {
-  const key = (MODEL_BY_ID[d.model] ? d.model : 'g:' + d.type) + ':' + d.height;
+  const key = (d.type === 'small' ? 's:' + d.kind : MODEL_BY_ID[d.model] ? d.model : 'g:' + d.type) + ':' + d.height;
   if (!dvPortCache[key]) {
     const model = dvModelOf(d), map = {};
     for (const face of ['front', 'rear']) {
@@ -281,7 +288,7 @@ function dvPorts(d) {
 function dvFace(d, y0, caption, face) {
   const H = d.height * DV_UH, model = dvModelOf(d);
   let o = `<text class="cap" x="0" y="${y0 - 8}">${caption}</text><g transform="translate(0,${y0})">`;
-  for (const ex of [0, DV_W - DV_EAR]) {
+  for (const ex of d.type === 'small' ? [] : [0, DV_W - DV_EAR]) {  // małe urządzenie nie ma uszu 19"
     o += `<rect class="ear" x="${ex}" y="0" width="${DV_EAR}" height="${H}" rx="2"/>`;
     for (let r = 0; r < d.height; r++)
       for (const dy of [14, DV_UH - 14]) o += `<ellipse class="hole" cx="${ex + DV_EAR / 2}" cy="${r * DV_UH + dy}" rx="7" ry="4.5"/>`;
@@ -291,11 +298,38 @@ function dvFace(d, y0, caption, face) {
   return o + `<g${isDark(d.color) ? ' class="onDark"' : ''}>` + dvFlow(model[face], H, dvCtx(face)) + '</g></g>';
 }
 
+// Półka: w miejscach, gdzie leżą małe urządzenia, rysuje ich przednie panele (pomniejszone do miejsca).
+// Klik w takie urządzenie otwiera jego własny widok; porty i diody są tu tylko poglądowe.
+function dvShelfKids(d, H) {
+  const f = findDevice(d.id);
+  if (!f) return '';
+  const slotW = (DV_RX - DV_IX) / SHELF_SLOTS, kids = shelfKids(f.rack, d);
+  let o = '';
+  for (let s = 0; s < SHELF_SLOTS; s++) {
+    if (kids.some(k => s >= k.slot && s < k.slot + smallW(k))) continue;
+    o += `<rect class="kfree" x="${DV_IX + s * slotW + 3}" y="6" width="${slotW - 6}" height="${H - 12}" rx="3"/>`
+      + `<text class="tiny" x="${DV_IX + s * slotW + slotW / 2}" y="${H / 2 + 3}" text-anchor="middle">wolne ${s + 1}</text>`;
+  }
+  for (const k of kids) {
+    const m = SMALL_BY_KIND[k.kind], x = DV_IX + k.slot * slotW + 3, w = m.w * slotW - 6;
+    const row = m.front.filter(it => it.k !== 'spacer');
+    const cw = row.reduce((n, it) => n + DV_ITEMS[it.k].w(it, H) + DV_GAP, -DV_GAP);
+    const sc = Math.min(1, (w - 10) / cw, (H - 26) / H);
+    const inner = dvFlow(row, H, dvCtx('front')).replace(/class="pt" data-port=/g, 'class="kpt" data-kport=').replace(/data-led=/g, 'data-kled=');
+    o += `<g class="dv-kid" data-kid="${esc(k.id)}"><title>${esc(k.label)} – kliknij, żeby otworzyć</title>`
+      + `<rect class="kbody" x="${x}" y="5" width="${w}" height="${H - 10}" rx="3" fill="${esc(k.color)}"/>`
+      + `<text class="klabel" x="${x + 5}" y="15" fill="${isDark(k.color) ? '#fff' : '#1f2933'}">${esc(trunc(k.label, Math.floor(w / 5.6)))}</text>`
+      + `<g class="kinner${isDark(k.color) ? ' onDark' : ''}" transform="translate(${x + (w - cw * sc) / 2 - DV_IX * sc},${H - 5 - H * sc}) scale(${sc})">${inner}</g></g>`;
+  }
+  return o;
+}
+
 function dvSvg(d) {
   const H = d.height * DV_UH, gap = 44, top = 24;
   const model = MODEL_BY_ID[d.model];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${DV_W} ${top + H + gap + H + 8}"><style>${DV_CSS}</style>`
     + dvFace(d, top, 'PANEL PRZEDNI' + (model ? ' · ' + esc(model.model) : ''), 'front')
+    + (d.type === 'shelf' ? `<g transform="translate(0,${top})">${dvShelfKids(d, H)}</g>` : '')
     + dvFace(d, top + H + gap, 'PANEL TYLNY', 'rear') + '</svg>';
 }
 
@@ -304,7 +338,7 @@ const DV_TYPE = {
   server: 'Serwer', storage: 'Macierz dyskowa', switch: 'Switch', router: 'Router', firewall: 'Firewall',
   patch: 'Patch panel', organizer: 'Organizator kabli', kvm: 'Konsola KVM', ups: 'UPS', pdu: 'Listwa PDU',
   shelf: 'Półka', blank: 'Zaślepka', strip: 'Listwa zasilająca', ats: 'Przełącznik ATS', cooling: 'Chłodzenie',
-  monitor: 'Monitoring środowiska', rpi: 'Raspberry Pi', modem: 'Modem / router',
+  monitor: 'Monitoring środowiska', rpi: 'Raspberry Pi', modem: 'Modem / router', small: 'Małe urządzenie (na półce)',
 };
 let dvZoom = 1;
 let dvCur = null;     // id oglądanego urządzenia
@@ -383,7 +417,15 @@ function dvRender() {
 function dvRenderPort(d, ports) {
   const box = dvEl('dv-port');
   if (!dvSel) {
-    box.innerHTML = `<p class="hint">${dvNote ? `<b class="dv-note">${esc(dvNote)}</b><br>` : ''}Kliknij port na rysunku, żeby go podpisać albo połączyć. Kliknij diodę, żeby przełączyć jej stan.</p>`;
+    box.innerHTML = `<p class="hint">${dvNote ? `<b class="dv-note">${esc(dvNote)}</b><br>` : ''}${d.type === 'shelf' ? 'Kliknij urządzenie leżące na półce, żeby otworzyć jego porty i diody.'
+      : d.type === 'small' ? 'Kliknij port na rysunku, żeby go podpisać albo połączyć. Kliknij diodę, żeby przełączyć jej stan. <a href="#" id="dv-to-shelf">← wróć do półki</a>'
+        : 'Kliknij port na rysunku, żeby go podpisać albo połączyć. Kliknij diodę, żeby przełączyć jej stan.'}</p>`;
+    const back = document.getElementById('dv-to-shelf');
+    if (back) back.onclick = ev => {
+      ev.preventDefault();
+      const f = findDevice(d.shelf);
+      if (f) openDeviceView(f.rack, f.d);
+    };
     return;
   }
   const p = ports[dvSel], link = linkAt(d.id, p.id), cables = dvCablesFor(p.kind);
@@ -475,6 +517,12 @@ function dvPortClick(portId) {
 }
 
 dvEl('dv-stage').addEventListener('click', ev => {
+  const kid = ev.target.closest('.dv-kid');
+  if (kid) {  // urządzenie leżące na półce: przejdź do jego widoku
+    const f = findDevice(kid.dataset.kid);
+    if (f) { selected = { kind: 'device', rackId: f.rack.id, deviceId: f.d.id }; refresh(); openDeviceView(f.rack, f.d); }
+    return;
+  }
   const led = ev.target.closest('[data-led]');
   if (led) {  // klik w diodę przełącza jej stan: zgaszona -> zielona -> pomarańczowa -> czerwona -> miga
     const { d } = findDevice(dvCur);

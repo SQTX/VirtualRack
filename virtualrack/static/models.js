@@ -224,6 +224,28 @@ function genericModel(type, height) {
   }
 }
 
+// ---------- Małe urządzenia (nie 19") - stawiane na półce ----------
+// w: ile z 4 miejsc na półce zajmuje. Moc [W] i waga [kg] orientacyjne.
+const SMALL_MODELS = [
+  { kind: 'rpi5', short: 'Pi 5', label: 'Raspberry Pi 5', w: 1, color: '#2f8f4e', power: 12, weight: 0.1,
+    front: [P.leds('PWR', 'ACT'), P.named(P.rj(1, 'ETH', 1), ['ETH']), P.usb2, P.usb2] },
+  { kind: 'rpi4', short: 'Pi 4', label: 'Raspberry Pi 4', w: 1, color: '#3a9a5a', power: 8, weight: 0.1,
+    front: [P.leds('PWR', 'ACT'), P.usb2, P.usb2, P.named(P.rj(1, 'ETH', 1), ['ETH'])] },
+  { kind: 'minipc', short: 'NUC', label: 'Mini PC / NUC', w: 1, color: '#3a3f45', power: 30, weight: 0.6,
+    front: [P.pwr, P.usb2, P.named(P.rj(1, 'LAN', 1), ['LAN'])] },
+  { kind: 'sw5', short: 'SW 5p', label: 'Switch 5-port', w: 1, color: '#dfe3e6', power: 5, weight: 0.3,
+    front: [P.leds('PWR'), P.rj(5, 'Port 1-5', 1)] },
+  { kind: 'sw8', short: 'Switch 8p', label: 'Switch 8-port', w: 2, color: '#dfe3e6', power: 8, weight: 0.5,
+    front: [P.leds('PWR'), P.rj(8, 'Port 1-8', 1)] },
+  { kind: 'ont', short: 'ONT', label: 'Modem / ONT', w: 2, color: '#e8e8e2', power: 10, weight: 0.3,
+    front: [P.leds('PWR', 'PON', 'LAN'), P.named(P.sfp(1, 'PON', 1), ['PON']), P.rj(4, 'LAN 1-4', 1)] },
+  { kind: 'srouter', short: 'Router', label: 'Mały router', w: 2, color: '#e8e8e2', power: 12, weight: 0.4,
+    front: [P.leds('PWR', 'WAN', 'WLAN'), P.named(P.rj(1, 'WAN', 1), ['WAN']), P.rj(4, 'LAN 1-4', 1), P.usb] },
+  { kind: 'nas2', short: 'NAS', label: 'NAS 2-dyskowy', w: 2, color: '#2a2c2f', power: 30, weight: 2.5,
+    front: [P.bays(2, 1, 60), P.leds('STATUS'), P.pwr, P.rj(2, 'LAN 1-2', 1)] },
+].map(m => ({ ...m, rear: [P.note('Brak złączy z tej strony')] }));
+const SMALL_BY_KIND = Object.fromEntries(SMALL_MODELS.map(m => [m.kind, m]));
+
 // ---------- Rodzaje kabli ----------
 // media decyduje, do jakich portów kabel pasuje (MEDIA_KINDS).
 const CABLES = [

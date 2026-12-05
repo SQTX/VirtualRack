@@ -38,6 +38,8 @@ const CATALOG = [
 
 CATALOG.forEach(c => { c.vendor = 'Ogólne'; });
 CATALOG.push(...VENDOR_MODELS);
+// małe urządzenia: nie mają formatu 19", więc można je położyć tylko na półce
+CATALOG.push(...SMALL_MODELS.map(m => ({ vendor: 'Małe (na półkę 19″)', type: 'small', kind: m.kind, label: m.label, height: 1, color: m.color, fullDepth: false, small: true, w: m.w })));
 
 // czy kolor tła jest ciemny (wtedy jasny napis)
 function isDark(hex) {
@@ -66,6 +68,9 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 .dev.shadow .body{fill-opacity:.4;stroke-dasharray:4 3}
 .dev.shadow .dlabel{fill:#6b7785;font-style:italic}
 .dev.sel .body{stroke:#3b82f6;stroke-width:2.5}
+.dev.small .body{stroke-width:.8}
+.dev.small.sel .body{stroke-width:2}
+.dev .slabel{font-size:7.5px;font-weight:600;pointer-events:none;stroke:none}
 .ghost{fill:#3b82f6;fill-opacity:.25;stroke:#3b82f6;stroke-width:1.5;pointer-events:none}
 .ghost.bad{fill:#e74c3c;stroke:#e74c3c}
 .link{cursor:pointer}
@@ -130,6 +135,23 @@ function findDevice(id) {
   return null;
 }
 const LED_STATES = ['off', 'on', 'amber', 'red', 'blink'];
+// ---------- Małe urządzenia na półkach ----------
+// Małe urządzenie (d.type === 'small') leży w rack.devices jak każde inne, ale należy do półki:
+// d.shelf = id półki, d.slot = pierwsze zajmowane miejsce (0..3); u / height / side przepisane z półki.
+const SHELF_SLOTS = 4;
+const isSmall = d => d.type === 'small';
+const smallW = d => (SMALL_BY_KIND[d.kind] || { w: 1 }).w;
+// podpis na małym klocku: własna etykieta, a dopóki jej nie zmieniono - krótka nazwa modelu (np. "Pi 5")
+const smallName = (d, max) => { const m = SMALL_BY_KIND[d.kind]; return m && d.label === m.label && d.label.length > max ? m.short : trunc(d.label, max); };
+const shelfKids = (rack, shelf) => rack.devices.filter(x => x.shelf === shelf.id);
+const slotFree = (rack, shelf, slot, w, ignoreId) => slot >= 0 && slot + w <= SHELF_SLOTS
+  && !shelfKids(rack, shelf).some(k => k.id !== ignoreId && slot < k.slot + smallW(k) && k.slot < slot + w);
+// po przesunięciu / zmianie półki jej urządzenia idą za nią (także do innej szafy)
+function syncShelf(rack, shelf, fromRack) {
+  const src = fromRack || rack, kids = shelfKids(src, shelf);
+  if (src !== rack) { src.devices = src.devices.filter(x => !kids.includes(x)); rack.devices.push(...kids); }
+  kids.forEach(k => { k.u = shelf.u; k.height = shelf.height; k.side = shelf.side; });
+}
 const INFO_FIELDS = [['hostname', 'Hostname', 'text'], ['ip', 'Adres IP', 'text'], ['serial', 'Numer seryjny', 'text'],
   ['owner', 'Właściciel / opiekun', 'text'], ['warranty', 'Gwarancja do', 'date'], ['notes', 'Notatki', 'area']];
 const cableOf = id => CABLES.find(c => c.id === id) || CABLES[0];
@@ -157,6 +179,8 @@ function linkAllows(l, cable) {
 
 // usuwa połączenia do nieistniejących urządzeń (po skasowaniu urządzenia/szafy)
 function pruneLinks() {
+  // małe urządzenia bez półki (półka usunięta) znikają razem z nią
+  state.racks.forEach(r => { r.devices = r.devices.filter(d => !isSmall(d) || r.devices.some(s => s.id === d.shelf && s.type === 'shelf')); });
   state.links = state.links.filter(l => [l.a, l.b].every(e => e.ext !== undefined || findDevice(e.dev)));
   if (pending && !findDevice(pending.dev)) pending = null;
 }
@@ -167,6 +191,11 @@ function linkAnchor(e) {
   const f = findDevice(e.dev);
   if (!f) return null;
   const { rack, d } = f, p = dvPorts(d)[e.port];
+  if (isSmall(d)) {  // kabel kończy się na środku urządzenia leżącego na półce
+    const vi = views.findIndex(v => v.rack === rack && v.side === d.side), v = views[vi];
+    if (!v) return null;
+    return { x: slotX(v.x, d.slot) + smallW(d) * SLOT_W / 2, y: v.y + (rack.units - (d.u + d.height - 1)) * U_H + d.height * U_H / 2, vi };
+  }
   const face = p ? p.face : 'front';
   const side = face === 'front' ? d.side : (d.side === 'front' ? 'rear' : 'front');
   const vi = views.findIndex(v => v.rack === rack && v.side === side), v = views[vi];
@@ -250,10 +279,43 @@ function setStatus(msg, isErr) {
 function canPlace(rack, cand, ignoreId) {
   if (cand.u < 1 || cand.u + cand.height - 1 > rack.units) return false;
   return !rack.devices.some(d => {
-    if (d.id === ignoreId) return false;
+    if (d.id === ignoreId || isSmall(d)) return false;  // małe urządzenia nie zajmują własnych slotów U
     const overlap = cand.u < d.u + d.height && d.u < cand.u + cand.height;
     return overlap && (cand.fullDepth || d.fullDepth || d.side === cand.side);
   });
+}
+
+// ---------- Powiększenie widoku ----------
+// Rysunek ma stałe współrzędne (viewBox); zoom zmienia tylko rozmiar elementu svg na ekranie.
+const ZOOM_MIN = 0.2, ZOOM_MAX = 3;
+let zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(localStorage.getItem('virtualrack.zoom')) || 1));
+let canvasW = 300, canvasH = 300;
+function setCanvasSize(W, H) {
+  canvasW = W; canvasH = H;
+  svg.setAttribute('width', W * zoom);
+  svg.setAttribute('height', H * zoom);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+}
+// anchor: punkt ekranu (clientX/Y), który ma zostać w miejscu - np. kursor przy kółku myszy
+function setZoom(z, anchor) {
+  const stage = document.getElementById('stage'), r = svg.getBoundingClientRect();
+  z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+  const ax = anchor ? anchor.x : stage.getBoundingClientRect().left + stage.clientWidth / 2;
+  const ay = anchor ? anchor.y : stage.getBoundingClientRect().top + stage.clientHeight / 2;
+  const px = (ax - r.left) / zoom, py = (ay - r.top) / zoom;  // punkt rysunku pod kotwicą
+  zoom = z;
+  localStorage.setItem('virtualrack.zoom', String(z));
+  setCanvasSize(canvasW, canvasH);
+  const r2 = svg.getBoundingClientRect();
+  stage.scrollLeft += r2.left + px * zoom - ax;
+  stage.scrollTop += r2.top + py * zoom - ay;
+  document.getElementById('zoom-val').textContent = Math.round(zoom * 100) + '%';
+}
+// dobiera powiększenie tak, żeby cały rysunek (wszystkie szafy albo plan) zmieścił się w oknie
+function zoomFit() {
+  const stage = document.getElementById('stage');
+  setZoom(Math.min((stage.clientWidth - 8) / canvasW, (stage.clientHeight - 8) / canvasH));
+  stage.scrollLeft = 0; stage.scrollTop = 0;
 }
 
 // ---------- Rysowanie ----------
@@ -307,6 +369,18 @@ function sensorPills(sensors, x, y, maxW) {
 }
 
 // W widoku strony montażu widać przód urządzenia, w przeciwnym - jego tył (klocek "cień").
+// miejsca na półce: obszar miniatury klocka podzielony na SHELF_SLOTS części
+const SLOT_W = (RACK_W - 2 - LBL_W - 4) / SHELF_SLOTS;
+const slotX = (sx, slot) => sx + 1 + LBL_W + slot * SLOT_W;
+function smallSvg(rack, d, sx, top) {
+  const y = top + (rack.units - (d.u + d.height - 1)) * U_H, h = d.height * U_H;
+  const x = slotX(sx, d.slot) + 1, w = smallW(d) * SLOT_W - 2;
+  const sel = selected && selected.kind === 'device' && selected.deviceId === d.id;
+  return `<g class="dev small${isDark(d.color) ? ' dark' : ''}${sel ? ' sel' : ''}" data-rack="${esc(rack.id)}" data-dev="${esc(d.id)}" data-top="${y}"><title>${esc(d.label)}</title>`
+    + `<rect class="body" x="${x}" y="${y + 3}" width="${w}" height="${h - 6}" rx="2" fill="${esc(d.color)}"/>`
+    + `<text class="slabel" x="${x + w / 2}" y="${y + h / 2 + 3}" text-anchor="middle" fill="${isDark(d.color) ? '#fff' : '#1f2933'}">${esc(smallName(d, Math.max(3, Math.floor(w / 4.6))))}</text></g>`;
+}
+
 function deviceSvg(rack, d, side, sx, top) {
   const y = top + (rack.units - (d.u + d.height - 1)) * U_H;
   const h = d.height * U_H, x = sx + 1, w = RACK_W - 2;
@@ -339,13 +413,17 @@ const TYPE_EST = {
   kvm: [40, 0, 10, 3], cooling: [60, 40, 4, 2], monitor: [15, 0, 3, 1], rpi: [30, 0, 3, 1], modem: [15, 0, 2, 1],
   patch: [0, 0, 2, 1], organizer: [0, 0, 1, 1], shelf: [0, 0, 3, 1], blank: [0, 0, 0.5, 0.5],
 };
-const estOf = d => { const e = TYPE_EST[d.type] || [0, 0, 1, 1], k = d.height - 1; return { power: e[0] + e[1] * k, weight: e[2] + e[3] * k }; };
+const estOf = d => {
+  if (isSmall(d) && SMALL_BY_KIND[d.kind]) return { power: SMALL_BY_KIND[d.kind].power, weight: SMALL_BY_KIND[d.kind].weight };
+  const e = TYPE_EST[d.type] || [0, 0, 1, 1], k = d.height - 1;
+  return { power: e[0] + e[1] * k, weight: e[2] + e[3] * k };
+};
 const devPower = d => (d.power != null ? d.power : estOf(d).power);
 const devWeight = d => (d.weight != null ? d.weight : estOf(d).weight);
 const DEFAULT_POWER_LIMIT = 3680;  // jedna listwa 16 A / 230 V
 function rackStats(rack) {
   const used = new Set();
-  rack.devices.forEach(d => { for (let u = d.u; u < d.u + d.height; u++) used.add(u); });
+  rack.devices.forEach(d => { if (!isSmall(d)) for (let u = d.u; u < d.u + d.height; u++) used.add(u); });
   return {
     usedU: used.size, freeU: rack.units - used.size,
     power: rack.devices.reduce((n, d) => n + devPower(d), 0),
@@ -479,9 +557,7 @@ function renderPlan() {
     + `<rect class="rgrip" x="${rx - 3}" y="${oy + room.d * S / 2 - 12}" width="6" height="24" rx="3"/>`
     + `<rect class="rgrip" x="${ox + room.w * S / 2 - 12}" y="${ry - 3}" width="24" height="6" rx="3"/>`;
   const W = PLAN_PAD * 2 + room.w * S, H = PLAN_PAD * 2 + room.d * S;
-  svg.setAttribute('width', W);
-  svg.setAttribute('height', H);
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  setCanvasSize(W, H);
   svg.innerHTML = out;
 }
 
@@ -513,17 +589,16 @@ function render() {
         out += `<text class="unum" x="${sx - 10}" y="${y + U_H / 2 + 4}" text-anchor="end">${u}</text>`;
       }
       rack.devices.forEach(d => {
-        if (d.side === side || backVisible(rack, d)) out += deviceSvg(rack, d, side, sx, top);
+        if (!isSmall(d) && (d.side === side || backVisible(rack, d))) out += deviceSvg(rack, d, side, sx, top);
       });
+      rack.devices.forEach(d => { if (isSmall(d) && d.side === side) out += smallSvg(rack, d, sx, top); });
     });
   });
   if (showLinks) out += linksSvg();
   out += `<rect id="ghost" class="ghost" visibility="hidden" rx="2"/>`;
   const W = Math.max(PAD * 2 + n * BLOCK_W + Math.max(0, n - 1) * RACK_GAP, 300);
   const H = PAD * 2 + TITLE_H + maxU * U_H + (routeSide ? 34 : 0);
-  svg.setAttribute('width', W);
-  svg.setAttribute('height', H);
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  setCanvasSize(W, H);
   svg.innerHTML = out;
 }
 
@@ -651,12 +726,14 @@ function renderProps() {
   const info = d.info || {};
   propsBody.innerHTML = `
     <label class="field"><span>Etykieta</span><input id="p-label" type="text" value="${esc(d.label)}"></label>
+    ${isSmall(d) ? `<p class="hint">Małe urządzenie (nie 19″) – leży na półce „${esc((rack.devices.find(x => x.id === d.shelf) || {}).label || '?')}”, miejsce ${d.slot + 1}${smallW(d) > 1 ? '–' + (d.slot + smallW(d)) : ''} z ${SHELF_SLOTS}. Przeciągnij, żeby przenieść na inne miejsce lub inną półkę.</p>` : `
     <label class="field row"><span>Pozycja (dolny U)</span><input id="p-u" type="number" min="1" max="${rack.units}" value="${d.u}"></label>
     <label class="field row"><span>Wysokość</span><input id="p-h" type="number" min="1" max="${rack.units}" value="${d.height}"> U</label>
     <label class="field"><span>Strona montażu</span><select id="p-side">
       <option value="front"${d.side === 'front' ? ' selected' : ''}>Przód</option>
       <option value="rear"${d.side === 'rear' ? ' selected' : ''}>Tył</option></select></label>
-    <label class="field row"><input id="p-full" type="checkbox"${d.fullDepth ? ' checked' : ''}><span>Pełna głębokość (zajmuje przód i tył)</span></label>
+    <label class="field row"><input id="p-full" type="checkbox"${d.fullDepth ? ' checked' : ''}><span>Pełna głębokość (zajmuje przód i tył)</span></label>`}
+    ${d.type === 'shelf' ? `<p class="hint">Na półce: ${shelfKids(rack, d).length ? shelfKids(rack, d).map(k => esc(k.label)).join(', ') : 'pusto'}. Mieści ${SHELF_SLOTS} małe urządzenia – przeciągnij je z grupy „Małe (na półkę 19″)”.</p>` : ''}
     <label class="field row"><span>Kolor</span><input id="p-color" type="color" value="${esc(d.color)}"></label>
     <p class="hint">Szafa: ${esc(rack.name)} · U${d.u}${d.height > 1 ? '–U' + (d.u + d.height - 1) : ''}</p>
     <button id="p-view">Widok fizyczny / porty</button>
@@ -687,7 +764,7 @@ function renderProps() {
   const tryChange = patch => {
     const cand = { ...d, ...patch };
     if (!canPlace(rack, cand, d.id)) return fail('Kolizja albo poza szafą');
-    mutate(() => Object.assign(d, patch));
+    mutate(() => { Object.assign(d, patch); if (d.type === 'shelf') syncShelf(rack, d); });
   };
   const setNum = key => e => mutate(() => {
     const v = e.target.value.trim() === '' ? NaN : Math.round(Number(e.target.value) * 10) / 10;
@@ -704,10 +781,12 @@ function renderProps() {
     });
   };
   document.getElementById('p-label').onchange = e => mutate(() => { d.label = e.target.value.trim() || d.label; });
-  document.getElementById('p-u').onchange = e => tryChange({ u: Math.round(Number(e.target.value)) || 0 });
-  document.getElementById('p-h').onchange = e => tryChange({ height: Math.max(1, Math.round(Number(e.target.value)) || 1) });
-  document.getElementById('p-side').onchange = e => tryChange({ side: e.target.value });
-  document.getElementById('p-full').onchange = e => tryChange({ fullDepth: e.target.checked });
+  if (!isSmall(d)) {
+    document.getElementById('p-u').onchange = e => tryChange({ u: Math.round(Number(e.target.value)) || 0 });
+    document.getElementById('p-h').onchange = e => tryChange({ height: Math.max(1, Math.round(Number(e.target.value)) || 1) });
+    document.getElementById('p-side').onchange = e => tryChange({ side: e.target.value });
+    document.getElementById('p-full').onchange = e => tryChange({ fullDepth: e.target.checked });
+  }
   document.getElementById('p-color').onchange = e => mutate(() => { d.color = e.target.value; });
   document.getElementById('p-view').onclick = () => openDeviceView(rack, d);
   document.getElementById('p-del').onclick = deleteSelected;
@@ -811,6 +890,7 @@ function normalize(data) {
       devices: (Array.isArray(r.devices) ? r.devices : []).map(d => ({
         id: String(d.id || uid()),
         type: String(d.type || 'blank'),
+        ...(d.type === 'small' ? { kind: SMALL_BY_KIND[d.kind] ? d.kind : 'rpi5', shelf: String(d.shelf), slot: Math.min(SHELF_SLOTS - 1, Math.max(0, Math.round(Number(d.slot)) || 0)) } : {}),
         ...(typeof d.model === 'string' && MODEL_BY_ID[d.model] ? { model: d.model } : {}),
         label: String(d.label || 'Urządzenie'),
         u: Math.max(1, Math.round(Number(d.u)) || 1),
@@ -834,6 +914,15 @@ function normalize(data) {
         } : {}),
       })),
     }));
+  // małe urządzenia: tylko na istniejącej półce w tej samej szafie; pozycję biorą z półki
+  racks.forEach(r => {
+    r.devices = r.devices.filter(d => {
+      if (d.type !== 'small') return true;
+      const shelf = r.devices.find(s => s.id === d.shelf && s.type === 'shelf');
+      if (shelf) Object.assign(d, { u: shelf.u, height: shelf.height, side: shelf.side, fullDepth: false });
+      return !!shelf;
+    });
+  });
   const ids = new Set(racks.flatMap(r => r.devices.map(d => d.id)));
   const portEnd = e => e && ids.has(e.dev) && typeof e.port === 'string';
   const links = (Array.isArray(data.links) ? data.links : [])
@@ -933,9 +1022,15 @@ document.getElementById('project-delete').onclick = () => {
 // ---------- Przeciąganie ----------
 function locate(ev) {
   const r = svg.getBoundingClientRect();
-  const x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const x = (ev.clientX - r.left) / zoom, y = (ev.clientY - r.top) / zoom;
   const v = views.find(v => x >= v.x && x <= v.x + v.w && y >= v.y && y <= v.y + v.h);
   if (!v || drag.height > v.rack.units) return null;
+  if (drag.small) {  // małe urządzenie: trzeba trafić w półkę zamontowaną po tej stronie
+    const row = Math.floor((y - v.y) / U_H), u = v.rack.units - row;
+    const shelf = v.rack.devices.find(s => s.type === 'shelf' && s.side === v.side && u >= s.u && u < s.u + s.height);
+    const slot = Math.max(0, Math.min(SHELF_SLOTS - drag.w, Math.floor((x - slotX(v.x, 0)) / SLOT_W - (drag.w - 1) / 2)));
+    return { v, u, row, small: true, shelf, slot, ok: !!shelf && slotFree(v.rack, shelf, slot, drag.w, drag.devId) };
+  }
   let row = Math.floor((y - v.y) / U_H) - drag.grabRow;
   row = Math.max(0, Math.min(v.rack.units - drag.height, row));
   const u = v.rack.units - row - drag.height + 1;
@@ -954,7 +1049,7 @@ function endDrag() {
 // rozmiar pomieszczenia przy ciągnięciu ściany: skok 10 cm, nie mniej niż zajmują szafy
 function roomTarget(ev) {
   const fit = key => Math.max(120, ...state.racks.filter(r => r.plan).map(r => { const b = planBox(r.plan); return key === 'w' ? b.x + b.w : b.y + b.h; }));
-  const dim = (key, start, delta) => Math.min(6000, Math.max(fit(key), Math.round((start + delta / PLAN_S) / SNAP) * SNAP));
+  const dim = (key, start, delta) => Math.min(6000, Math.max(fit(key), Math.round((start + delta / PLAN_S / zoom) / SNAP) * SNAP));
   return {
     w: drag.room.includes('w') ? dim('w', drag.w0, ev.clientX - drag.sx) : drag.w0,
     d: drag.room.includes('d') ? dim('d', drag.d0, ev.clientY - drag.sy) : drag.d0,
@@ -966,8 +1061,8 @@ function planTarget(ev) {
   const rack = findRack(drag.rackId);
   const p = clampPlan({
     ...rack.plan,
-    x: Math.round((drag.px + (ev.clientX - drag.sx) / PLAN_S) / SNAP) * SNAP,
-    y: Math.round((drag.py + (ev.clientY - drag.sy) / PLAN_S) / SNAP) * SNAP,
+    x: Math.round((drag.px + (ev.clientX - drag.sx) / PLAN_S / zoom) / SNAP) * SNAP,
+    y: Math.round((drag.py + (ev.clientY - drag.sy) / PLAN_S / zoom) / SNAP) * SNAP,
   });
   return { rack, p, ok: planFree(rack, p) };
 }
@@ -1004,17 +1099,20 @@ window.addEventListener('pointermove', ev => {
   drag.target = t;
   const ghost = document.getElementById('ghost');
   if (t) {
-    ghost.setAttribute('x', t.v.x + 1);
-    ghost.setAttribute('y', t.v.y + t.row * U_H + 1);
-    ghost.setAttribute('width', RACK_W - 2);
-    ghost.setAttribute('height', drag.height * U_H - 2);
+    const onShelf = t.small && t.shelf;
+    ghost.setAttribute('x', onShelf ? slotX(t.v.x, t.slot) + 1 : t.v.x + 1);
+    ghost.setAttribute('y', onShelf ? t.v.y + (t.v.rack.units - (t.shelf.u + t.shelf.height - 1)) * U_H + 1 : t.v.y + t.row * U_H + 1);
+    ghost.setAttribute('width', onShelf ? drag.w * SLOT_W - 2 : RACK_W - 2);
+    ghost.setAttribute('height', (onShelf ? t.shelf.height : drag.height) * U_H - 2);
     ghost.setAttribute('class', 'ghost' + (t.ok ? '' : ' bad'));
     ghost.setAttribute('visibility', 'visible');
   } else {
     ghost.setAttribute('visibility', 'hidden');
   }
   dragTag.hidden = false;
-  dragTag.textContent = t ? `${drag.label} → ${t.v.rack.name}, ${SIDE_LABEL[t.v.side].toLowerCase()}, U${t.u}${t.ok ? '' : ' (zajęte)'}` : drag.label;
+  dragTag.textContent = !t ? drag.label
+    : t.small ? `${drag.label} → ${t.shelf ? `${t.v.rack.name}, półka „${t.shelf.label}”, miejsce ${t.slot + 1}${t.ok ? '' : ' (zajęte)'}` : 'najpierw wstaw półkę 19″ – to urządzenie nie ma formatu rack'}`
+      : `${drag.label} → ${t.v.rack.name}, ${SIDE_LABEL[t.v.side].toLowerCase()}, U${t.u}${t.ok ? '' : ' (zajęte)'}`;
   dragTag.style.left = ev.clientX + 14 + 'px';
   dragTag.style.top = ev.clientY + 14 + 'px';
 });
@@ -1044,20 +1142,24 @@ window.addEventListener('pointerup', ev => {
   }
   const t = moved ? locate(ev) : null;  // pozycja z chwili puszczenia, nie z ostatniego ruchu
   endDrag();
+  if (moved && t && t.small && !t.shelf) return fail('To urządzenie nie ma formatu 19″ – najpierw wstaw do szafy półkę i połóż je na niej');
   if (!moved || !t || !t.ok) return;
   mutate(() => {
-    let d;
+    let d, from;
+    const to = findRack(t.v.rack.id);
     if (dr.devId) {
-      const from = findRack(dr.rackId);
+      from = findRack(dr.rackId);
       d = from.devices.find(x => x.id === dr.devId);
       from.devices = from.devices.filter(x => x !== d);
     } else {
       d = { id: uid(), type: dr.tpl.type, label: dr.tpl.label, height: dr.tpl.height, fullDepth: dr.tpl.fullDepth, color: dr.tpl.color };
       if (dr.tpl.model) d.model = dr.tpl.model;
+      if (dr.tpl.kind) d.kind = dr.tpl.kind;
     }
-    d.u = t.u;
-    d.side = t.v.side;
-    findRack(t.v.rack.id).devices.push(d);
+    if (t.small) Object.assign(d, { shelf: t.shelf.id, slot: t.slot, u: t.shelf.u, height: t.shelf.height, side: t.shelf.side });
+    else { d.u = t.u; d.side = t.v.side; }
+    to.devices.push(d);
+    if (d.type === 'shelf') syncShelf(to, d, from);
     selected = { kind: 'device', rackId: t.v.rack.id, deviceId: d.id };
   });
   setStatus('');
@@ -1095,7 +1197,7 @@ svg.addEventListener('pointerdown', ev => {
   } else if (devEl) {
     const rack = findRack(devEl.dataset.rack);
     const d = rack.devices.find(x => x.id === devEl.dataset.dev);
-    const y = ev.clientY - svg.getBoundingClientRect().top;
+    const y = (ev.clientY - svg.getBoundingClientRect().top) / zoom;
     const now = performance.now();
     const dbl = lastClick.id === d.id && now - lastClick.t < 400;
     lastClick = dbl ? {} : { id: d.id, t: now };
@@ -1103,7 +1205,7 @@ svg.addEventListener('pointerdown', ev => {
     ev.preventDefault();
     if (dbl) { refresh(); openDeviceView(rack, d); return; }
     drag = {
-      devId: d.id, rackId: rack.id, label: d.label, height: d.height, fullDepth: d.fullDepth,
+      devId: d.id, rackId: rack.id, label: d.label, height: d.height, fullDepth: d.fullDepth, small: isSmall(d), w: smallW(d),
       grabRow: Math.max(0, Math.min(d.height - 1, Math.floor((y - Number(devEl.dataset.top)) / U_H))),
       sx: ev.clientX, sy: ev.clientY, moved: false, target: null,
     };
@@ -1134,11 +1236,11 @@ function buildPalette() {
     const el = document.createElement('div');
     el.className = 'pal-item';
     el.dataset.text = `${tpl.vendor} ${tpl.label} ${tpl.type}`.toLowerCase();
-    el.innerHTML = `<span class="pal-swatch" style="background:${tpl.color}${tpl.accent ? ';border-left:4px solid ' + tpl.accent : ''}"></span><span>${esc(tpl.label)}</span><span class="pal-u">${tpl.height}U</span>`;
+    el.innerHTML = `<span class="pal-swatch" style="background:${tpl.color}${tpl.accent ? ';border-left:4px solid ' + tpl.accent : ''}"></span><span>${esc(tpl.label)}</span><span class="pal-u">${tpl.small ? 'półka' : tpl.height + 'U'}</span>`;
     el.addEventListener('pointerdown', ev => {
       if (ev.button !== 0) return;
       ev.preventDefault();
-      drag = { tpl, label: tpl.label, height: tpl.height, fullDepth: tpl.fullDepth, grabRow: 0, sx: ev.clientX, sy: ev.clientY, moved: false, target: null };
+      drag = { tpl, label: tpl.label, height: tpl.height, fullDepth: tpl.fullDepth, small: !!tpl.small, w: tpl.w || 1, grabRow: 0, sx: ev.clientX, sy: ev.clientY, moved: false, target: null };
     });
     list.appendChild(el);
   });
@@ -1184,6 +1286,17 @@ function setViewMode(mode) {
   pending = null;
   refresh();
 }
+document.getElementById('zoom-in').onclick = () => setZoom(zoom * 1.2);
+document.getElementById('zoom-out').onclick = () => setZoom(zoom / 1.2);
+document.getElementById('zoom-val').onclick = () => setZoom(1);
+document.getElementById('zoom-fit').onclick = zoomFit;
+document.getElementById('zoom-val').textContent = Math.round(zoom * 100) + '%';
+// Ctrl / Cmd + kółko (oraz gest szczypania na gładziku) powiększa wokół kursora
+document.getElementById('stage').addEventListener('wheel', ev => {
+  if (!ev.ctrlKey && !ev.metaKey) return;
+  ev.preventDefault();
+  setZoom(zoom * Math.exp(-ev.deltaY * 0.01), { x: ev.clientX, y: ev.clientY });
+}, { passive: false });
 document.getElementById('toggle-plan').onclick = () => setViewMode(viewMode === 'plan' ? 'racks' : 'plan');
 document.getElementById('undo').onclick = undo;
 document.getElementById('toggle-links').onclick = () => {
@@ -1204,11 +1317,13 @@ document.getElementById('toggle-route').onclick = () => {
 };
 document.getElementById('pending-cancel').onclick = () => { pending = null; refresh(); };
 function exportSvg() {
-  const keep = selected;
+  const keep = selected, keepZoom = zoom;
   selected = null;
+  zoom = 1;  // plik zawsze w skali 1:1, niezależnie od powiększenia na ekranie
   render();
   const text = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(svg);
   selected = keep;
+  zoom = keepZoom;
   render();
   download(viewMode === 'plan' ? 'plan.svg' : 'szafy.svg', text, 'image/svg+xml');
 }
@@ -1237,6 +1352,10 @@ window.addEventListener('keydown', ev => {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelected(); }
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); }
+  else if (ev.ctrlKey || ev.metaKey || ev.altKey) return;  // skróty przeglądarki (np. Cmd +) zostawiamy w spokoju
+  else if (ev.key === '+' || ev.key === '=') setZoom(zoom * 1.2);
+  else if (ev.key === '-') setZoom(zoom / 1.2);
+  else if (ev.key === '0') zoomFit();
   else if (ev.key.toLowerCase() === 'r' && viewMode === 'plan' && selected && selected.kind === 'rack') rotateRack(findRack(selected.rackId));
 });
 

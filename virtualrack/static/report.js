@@ -86,7 +86,7 @@ function deviceRows() {
       const info = d.info || {};
       rows.push([
         rack.name, d.height > 1 ? `${d.u}-${d.u + d.height - 1}` : String(d.u), d.height, SIDE_NAME[d.side], d.label,
-        DV_TYPE[d.type] || d.type, d.model || '', num(devPower(d)) + (d.power == null ? ' (szac.)' : ''),
+        DV_TYPE[d.type] || d.type, d.model || (isSmall(d) ? SMALL_BY_KIND[d.kind].label : ''), num(devPower(d)) + (d.power == null ? ' (szac.)' : ''),
         num(devWeight(d)) + (d.weight == null ? ' (szac.)' : ''),
         info.hostname || '', info.ip || '', info.serial || '', info.owner || '', info.warranty || '', info.notes || '',
       ]);

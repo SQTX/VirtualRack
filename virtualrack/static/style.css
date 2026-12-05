@@ -190,3 +190,6 @@ body.plan-mode #toggle-rear, body.plan-mode #toggle-route { opacity: .45; pointe
 }
 #export-menu { flex: none; width: auto; }
 #p-plimit, #p-wlimit, #p-power, #p-weight, #p-llen { width: 84px; }
+
+#zoom-box { display: inline-flex; gap: 2px; flex: none; }
+#zoom-val { min-width: 50px; font-variant-numeric: tabular-nums; }
