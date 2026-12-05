@@ -141,3 +141,7 @@ h2.sub { margin-top: 18px; }
 #palette-filter { width: 100%; margin-bottom: 10px; }
 @keyframes dvblink { 50% { opacity: .15; } }
 #dv-stage .led.blink { animation: dvblink 1s steps(1, end) infinite; }
+
+/* widok planu: paleta urządzeń i przełączniki widoku szaf nie mają zastosowania */
+body.plan-mode #palette { opacity: .45; pointer-events: none; }
+body.plan-mode #toggle-rear, body.plan-mode #toggle-links, body.plan-mode #toggle-route { opacity: .45; pointer-events: none; }

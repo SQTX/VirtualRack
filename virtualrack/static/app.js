@@ -75,6 +75,17 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 .link .halo{stroke:#fff;stroke-opacity:.75}
 .link .vis{stroke-linecap:round;stroke-linejoin:round}
 .link .ext{font-size:9px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px}
+.room{fill:#fff;stroke:#55606b;stroke-width:3}
+.tile{stroke:#e3e7eb;stroke-width:1}
+.dim{font-size:11px;fill:#6b7785}
+.prack{cursor:grab}
+.prack .zone{fill:#3b82f6;fill-opacity:.07;stroke:#3b82f6;stroke-opacity:.35;stroke-dasharray:4 3}
+.prack .foot{fill:#dfe5ea;stroke:#3e4852;stroke-width:1.5}
+.prack .front{stroke:#2f6fde;stroke-width:5;stroke-linecap:round}
+.prack .pname{font-size:11px;font-weight:600}
+.prack .pinfo{font-size:10px;fill:#52606d}
+.prack.sel .foot{stroke:#3b82f6;stroke-width:2.5}
+.prack.bad .foot{fill:#f6c9c4;stroke:#e74c3c}
 `;
 
 // ---------- Stan ----------
@@ -89,6 +100,7 @@ let pending = null;    // rozpoczęte połączenie: {dev, port, type}
 let showLinks = localStorage.getItem('virtualrack.showLinks') !== '0';
 let showRear = localStorage.getItem('virtualrack.showRear') !== '0';    // rysować widok tyłu szaf
 let routeSide = localStorage.getItem('virtualrack.routeSide') === '1';  // kable bokiem szafy zamiast łuków
+let viewMode = localStorage.getItem('virtualrack.viewMode') === 'plan' ? 'plan' : 'racks';  // szafy od frontu albo plan z góry
 let lastClick = {};    // do wykrywania dwukliku (SVG jest przerysowywane przy każdym kliknięciu)
 
 const svg = document.getElementById('canvas');
@@ -309,7 +321,73 @@ function backVisible(rack, d, rearLinked) {
   return rearLinked.has(d.id) && canPlace(rack, { u: d.u, height: d.height, side: opp, fullDepth: false }, d.id);
 }
 
+// ---------- Plan pomieszczenia (widok z góry) ----------
+// Wymiary w cm. rack.plan = {x, y, rot, w, d}: x,y - lewy górny róg obrysu, rot - 0/90/180/270
+// (0 = front szafy skierowany w dół rysunku), w/d - szerokość i głębokość szafy.
+const PLAN_S = 1.4, PLAN_PAD = 46, TILE = 60, SNAP = 10, ZONE = 60;
+const DEFAULT_ROOM = { w: 600, d: 480 };
+const roomOf = () => state.room || DEFAULT_ROOM;
+const planBox = p => (p.rot % 180 ? { x: p.x, y: p.y, w: p.d, h: p.w } : { x: p.x, y: p.y, w: p.w, h: p.d });
+const boxesHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const planFree = (rack, p) => !state.racks.some(r => r !== rack && r.plan && boxesHit(planBox(p), planBox(r.plan)));
+function clampPlan(p) {
+  const room = roomOf(), b = planBox(p);
+  p.x = Math.max(0, Math.min(room.w - b.w, p.x));
+  p.y = Math.max(0, Math.min(room.d - b.h, p.y));
+  return p;
+}
+// szafy bez pozycji ustawia w rzędach (bok w bok, między rzędami korytarz 120 cm)
+function ensurePlans() {
+  const room = roomOf();
+  state.racks.forEach(rack => {
+    if (rack.plan) return;
+    const p = { x: 0, y: 0, rot: 0, w: 60, d: 100 };
+    search:
+    for (let y = TILE; y + p.d <= room.d || y === TILE; y += p.d + 120)
+      for (let x = TILE; x + p.w <= room.w; x += p.w) {
+        p.x = x; p.y = y;
+        if (planFree(rack, p)) break search;
+      }
+    rack.plan = clampPlan(p);
+  });
+}
+
+function renderPlan() {
+  ensurePlans();
+  const room = roomOf(), S = PLAN_S, ox = PLAN_PAD, oy = PLAN_PAD;
+  views = [];
+  let out = `<style>${SVG_CSS}</style><rect class="room" x="${ox}" y="${oy}" width="${room.w * S}" height="${room.d * S}"/>`;
+  for (let x = TILE; x < room.w; x += TILE) out += `<line class="tile" x1="${ox + x * S}" y1="${oy}" x2="${ox + x * S}" y2="${oy + room.d * S}"/>`;
+  for (let y = TILE; y < room.d; y += TILE) out += `<line class="tile" x1="${ox}" y1="${oy + y * S}" x2="${ox + room.w * S}" y2="${oy + y * S}"/>`;
+  out += `<text class="dim" x="${ox + room.w * S / 2}" y="${oy - 12}" text-anchor="middle">${(room.w / 100).toFixed(1)} m</text>`
+    + `<text class="dim" x="${ox - 12}" y="${oy + room.d * S / 2}" text-anchor="middle" transform="rotate(-90 ${ox - 12} ${oy + room.d * S / 2})">${(room.d / 100).toFixed(1)} m</text>`
+    + `<text class="dim" x="${ox}" y="${oy + room.d * S + 18}">Kratka = płyta ${TILE} × ${TILE} cm · niebieska krawędź = front szafy · przerywana strefa = miejsce serwisowe</text>`;
+  state.racks.forEach(rack => {
+    const p = rack.plan, b = planBox(p);
+    const x = ox + b.x * S, y = oy + b.y * S, w = b.w * S, h = b.h * S, z = ZONE * S;
+    const front = { 0: [x, y + h, x + w, y + h], 90: [x, y, x, y + h], 180: [x, y, x + w, y], 270: [x + w, y, x + w, y + h] }[p.rot];
+    const zone = { 0: [x, y + h, w, z], 90: [x - z, y, z, h], 180: [x, y - z, w, z], 270: [x + w, y, z, h] }[p.rot];
+    const sel = selected && selected.kind === 'rack' && selected.rackId === rack.id;
+    const temp = (rack.sensors || []).find(sn => sn.type === 'temp' && sn.value);
+    const chars = Math.max(4, Math.floor(w / 6.5));
+    out += `<g class="prack${sel ? ' sel' : ''}${planFree(rack, p) ? '' : ' bad'}" data-rack="${esc(rack.id)}">`
+      + `<rect class="zone" x="${zone[0]}" y="${zone[1]}" width="${zone[2]}" height="${zone[3]}"/>`
+      + `<rect class="foot" x="${x}" y="${y}" width="${w}" height="${h}" rx="2"/>`
+      + `<line class="front" x1="${front[0]}" y1="${front[1]}" x2="${front[2]}" y2="${front[3]}"/>`
+      + `<text class="pname" x="${x + w / 2}" y="${y + h / 2 - 4}" text-anchor="middle">${esc(trunc(rack.name, chars))}</text>`
+      + `<text class="pinfo" x="${x + w / 2}" y="${y + h / 2 + 9}" text-anchor="middle">${rack.units}U · ${rack.devices.length} urz.</text>`
+      + (temp ? `<text class="pinfo" x="${x + w / 2}" y="${y + h / 2 + 22}" text-anchor="middle">${esc(sensorText(temp))}</text>` : '')
+      + '</g>';
+  });
+  const W = PLAN_PAD * 2 + room.w * S, H = PLAN_PAD * 2 + room.d * S;
+  svg.setAttribute('width', W);
+  svg.setAttribute('height', H);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = out;
+}
+
 function render() {
+  if (viewMode === 'plan') return renderPlan();
   const n = state.racks.length, BLOCK_W = blockW();
   const maxU = n ? Math.max(...state.racks.map(r => r.units)) : 0;
   views = [];
@@ -354,6 +432,21 @@ function render() {
 
 // ---------- Panel właściwości ----------
 function renderProps() {
+  if (!selected && viewMode === 'plan') {
+    const room = roomOf();
+    propsBody.innerHTML = `<h2>Pomieszczenie</h2>
+      <label class="field row"><span>Szerokość</span><input id="p-room-w" type="number" min="1.2" max="60" step="0.1" value="${room.w / 100}"> m</label>
+      <label class="field row"><span>Głębokość</span><input id="p-room-d" type="number" min="1.2" max="60" step="0.1" value="${room.d / 100}"> m</label>
+      <p class="hint">Przeciągnij szafę, żeby ją ustawić (skok ${SNAP} cm).<br>R – obróć zaznaczoną szafę o 90°<br>Dwuklik – przejdź do widoku szafy<br>Szafy: ${state.racks.length}</p>`;
+    const setRoom = key => e => {
+      const v = Math.round(Number(e.target.value) * 100);
+      if (!(v >= 120 && v <= 6000)) return fail('Wymiar pomieszczenia: 1,2–60 m');
+      mutate(() => { state.room = { ...roomOf(), [key]: v }; state.racks.forEach(r => r.plan && clampPlan(r.plan)); });
+    };
+    document.getElementById('p-room-w').onchange = setRoom('w');
+    document.getElementById('p-room-d').onchange = setRoom('d');
+    return;
+  }
   if (!selected) {
     propsBody.innerHTML = '<p class="hint">Kliknij urządzenie, kabel lub nazwę szafy, żeby edytować.<br><br>Dwuklik – widok fizyczny, porty i połączenia<br>Delete – usuń zaznaczone<br>Ctrl+Z – cofnij</p>'
       + '<h2>Rodzaje kabli</h2>' + CABLES.map(c => `<div class="legend"><i class="swatch" style="background:${c.color}"></i>${esc(c.name)}</div>`).join('');
@@ -397,7 +490,20 @@ function renderProps() {
         <button title="Usuń czujnik">✕</button></div>`).join('')}</div>
       <div class="field row"><select id="p-sensor-type">${Object.entries(SENSOR_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select>
         <button id="p-sensor-add">Dodaj</button></div>
-      <p class="hint">Wartość wpisujesz ręcznie. Pokazuje się nad szafą.</p>`;
+      <p class="hint">Wartość wpisujesz ręcznie. Pokazuje się nad szafą.</p>
+      <h2 class="sub">Na planie pomieszczenia</h2>
+      <label class="field row"><span>Szerokość</span><select id="p-pw">${[60, 80].map(v => `<option value="${v}"${(rack.plan ? rack.plan.w : 60) === v ? ' selected' : ''}>${v} cm</option>`).join('')}</select></label>
+      <label class="field row"><span>Głębokość</span><select id="p-pd">${[60, 80, 100, 120].map(v => `<option value="${v}"${(rack.plan ? rack.plan.d : 100) === v ? ' selected' : ''}>${v} cm</option>`).join('')}</select></label>
+      <button id="p-rot">Obróć o 90°</button>`;
+    const setPlan = patch => {
+      ensurePlans();
+      const next = clampPlan({ ...rack.plan, ...patch });
+      if (!planFree(rack, next)) return fail('Szafa nachodziłaby na inną – najpierw ją odsuń');
+      mutate(() => { rack.plan = next; });
+    };
+    document.getElementById('p-pw').onchange = e => setPlan({ w: Number(e.target.value) });
+    document.getElementById('p-pd').onchange = e => setPlan({ d: Number(e.target.value) });
+    document.getElementById('p-rot').onclick = () => rotateRack(rack);
     document.getElementById('p-sensor-add').onclick = () => mutate(() => {
       (rack.sensors = rack.sensors || []).push({ id: uid(), type: document.getElementById('p-sensor-type').value, value: '' });
     });
@@ -467,6 +573,13 @@ function renderProps() {
   document.getElementById('p-del').onclick = deleteSelected;
 }
 
+function rotateRack(rack) {
+  ensurePlans();
+  const next = clampPlan({ ...rack.plan, rot: (rack.plan.rot + 90) % 360 });
+  if (!planFree(rack, next)) return fail('Po obrocie szafa nachodziłaby na inną – najpierw ją odsuń');
+  mutate(() => { rack.plan = next; });
+}
+
 function fail(msg) { setStatus(msg, true); refresh(); }
 function refresh() {
   render();
@@ -474,6 +587,8 @@ function refresh() {
   document.getElementById('pending').hidden = !pending;
   if (pending) document.getElementById('pending-text').textContent = `Łączenie: ${endText(pending)} · ${cableOf(pending.type).name} → kliknij port docelowy`;
   renderProjects();
+  document.getElementById('toggle-plan').classList.toggle('on', viewMode === 'plan');
+  document.body.classList.toggle('plan-mode', viewMode === 'plan');
   document.getElementById('toggle-rear').classList.toggle('on', showRear);
   document.getElementById('toggle-links').classList.toggle('on', showLinks);
   document.getElementById('toggle-route').classList.toggle('on', routeSide);
@@ -540,6 +655,13 @@ function normalize(data) {
       id: String(r.id || uid()),
       name: String(r.name || 'Szafa'),
       units: Math.min(60, Math.max(1, Math.round(Number(r.units)) || 42)),
+      ...(r.plan && typeof r.plan === 'object' ? {
+        plan: {
+          x: Math.max(0, Math.round(Number(r.plan.x)) || 0), y: Math.max(0, Math.round(Number(r.plan.y)) || 0),
+          rot: [0, 90, 180, 270].includes(r.plan.rot) ? r.plan.rot : 0,
+          w: [60, 80].includes(r.plan.w) ? r.plan.w : 60, d: [60, 80, 100, 120].includes(r.plan.d) ? r.plan.d : 100,
+        },
+      } : {}),
       ...(Array.isArray(r.sensors) ? {
         sensors: r.sensors.filter(x => x && SENSOR_TYPES[x.type])
           .map(x => ({ id: String(x.id || uid()), type: x.type, value: String(x.value == null ? '' : x.value).slice(0, 12) })),
@@ -576,7 +698,9 @@ function normalize(data) {
       ...(typeof l.name === 'string' && l.name.trim() ? { name: l.name.trim().slice(0, 60) } : {}),
       ...(/^#[0-9a-fA-F]{6}$/.test(l.color) ? { color: l.color } : {}),
     }));
-  return { id: String(data.id || uid()), name: String(data.name || 'Serwerownia 1').slice(0, 60), racks, links };
+  const dim = v => Math.min(6000, Math.max(120, Math.round(Number(v)) || 0));
+  const room = data.room && typeof data.room === 'object' ? { room: { w: dim(data.room.w), d: dim(data.room.d) } } : {};
+  return { id: String(data.id || uid()), name: String(data.name || 'Serwerownia 1').slice(0, 60), ...room, racks, links };
 }
 
 function demoLayout() {
@@ -678,12 +802,35 @@ function endDrag() {
   if (ghost) ghost.setAttribute('visibility', 'hidden');
 }
 
+// pozycja szafy na planie wynikająca z położenia kursora (ze skokiem i w granicach pomieszczenia)
+function planTarget(ev) {
+  const rack = findRack(drag.rackId);
+  const p = clampPlan({
+    ...rack.plan,
+    x: Math.round((drag.px + (ev.clientX - drag.sx) / PLAN_S) / SNAP) * SNAP,
+    y: Math.round((drag.py + (ev.clientY - drag.sy) / PLAN_S) / SNAP) * SNAP,
+  });
+  return { rack, p, ok: planFree(rack, p) };
+}
+
 window.addEventListener('pointermove', ev => {
   if (!drag) return;
   if (!drag.moved) {
     if (Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 4) return;
     drag.moved = true;
     document.body.classList.add('dragging');
+  }
+  if (drag.plan) {
+    const t = planTarget(ev), el = svg.querySelector(`.prack[data-rack="${CSS.escape(drag.rackId)}"]`);
+    if (el) {
+      el.setAttribute('transform', `translate(${(t.p.x - drag.px) * PLAN_S},${(t.p.y - drag.py) * PLAN_S})`);
+      el.classList.toggle('bad', !t.ok);
+    }
+    dragTag.hidden = false;
+    dragTag.textContent = `${t.rack.name}: ${(t.p.x / 100).toFixed(1)} m × ${(t.p.y / 100).toFixed(1)} m${t.ok ? '' : ' (zajęte)'}`;
+    dragTag.style.left = ev.clientX + 14 + 'px';
+    dragTag.style.top = ev.clientY + 14 + 'px';
+    return;
   }
   const t = locate(ev);
   drag.target = t;
@@ -711,6 +858,14 @@ window.addEventListener('pointerup', ev => {
   if (!drag) return;
   const dr = drag;
   const moved = dr.moved || Math.hypot(ev.clientX - dr.sx, ev.clientY - dr.sy) >= 4;
+  if (dr.plan) {
+    const t = moved ? planTarget(ev) : null;
+    endDrag();
+    if (!t) return;
+    if (!t.ok) return fail('Tu stoi już inna szafa');
+    mutate(() => { t.rack.plan = t.p; });
+    return setStatus('');
+  }
   const t = moved ? locate(ev) : null;  // pozycja z chwili puszczenia, nie z ostatniego ruchu
   endDrag();
   if (!moved || !t || !t.ok) return;
@@ -734,6 +889,20 @@ window.addEventListener('pointerup', ev => {
 
 svg.addEventListener('pointerdown', ev => {
   if (ev.button !== 0) return;
+  if (viewMode === 'plan') {
+    const el = ev.target.closest('.prack');
+    selected = null;
+    if (el) {
+      const rack = findRack(el.dataset.rack), now = performance.now();
+      const dbl = lastClick.id === rack.id && now - lastClick.t < 400;
+      lastClick = dbl ? {} : { id: rack.id, t: now };
+      selected = { kind: 'rack', rackId: rack.id };
+      ev.preventDefault();
+      if (dbl) return setViewMode('racks');
+      drag = { plan: true, rackId: rack.id, px: rack.plan.x, py: rack.plan.y, sx: ev.clientX, sy: ev.clientY, moved: false };
+    }
+    return refresh();
+  }
   const linkEl = ev.target.closest('.link');
   const devEl = ev.target.closest('.dev');
   const titleEl = ev.target.closest('.rack-title');
@@ -824,6 +993,14 @@ document.getElementById('add-rack').onclick = () => {
     selected = { kind: 'rack', rackId: rack.id };
   });
 };
+function setViewMode(mode) {
+  viewMode = mode;
+  localStorage.setItem('virtualrack.viewMode', mode);
+  if (selected && selected.kind !== 'rack') selected = null;
+  pending = null;
+  refresh();
+}
+document.getElementById('toggle-plan').onclick = () => setViewMode(viewMode === 'plan' ? 'racks' : 'plan');
 document.getElementById('undo').onclick = undo;
 document.getElementById('toggle-links').onclick = () => {
   showLinks = !showLinks;
@@ -849,7 +1026,7 @@ document.getElementById('export-svg').onclick = () => {
   const text = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(svg);
   selected = keep;
   render();
-  download('szafy.svg', text, 'image/svg+xml');
+  download(viewMode === 'plan' ? 'plan.svg' : 'szafy.svg', text, 'image/svg+xml');
 };
 document.getElementById('export-json').onclick = () => download(`${state.name}.json`, JSON.stringify(state, null, 2), 'application/json');
 document.getElementById('import-json').onclick = () => document.getElementById('import-file').click();
@@ -875,6 +1052,7 @@ window.addEventListener('keydown', ev => {
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
   if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelected(); }
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); }
+  else if (ev.key.toLowerCase() === 'r' && viewMode === 'plan' && selected && selected.kind === 'rack') rotateRack(findRack(selected.rackId));
 });
 
 buildPalette();
