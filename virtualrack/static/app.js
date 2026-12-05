@@ -29,9 +29,6 @@ const CATALOG = [
   { type: 'cooling',   label: 'Panel wentylacyjny 1U', height: 1, color: '#cfe6ee', fullDepth: false },
   { type: 'cooling',   label: 'Panel wentylacyjny 2U', height: 2, color: '#cfe6ee', fullDepth: false },
   { type: 'monitor',   label: 'Monitoring środowiska 1U', height: 1, color: '#dcead0', fullDepth: false },
-  { type: 'rpi',       label: 'Raspberry Pi ×4 (półka)', height: 1, color: '#dfe3e6', fullDepth: false },
-  { type: 'modem',     label: 'Modem / ONT (półka)', height: 1, color: '#e8e8e2', fullDepth: false },
-  { type: 'modem',     label: 'Mały router (półka)', height: 1, color: '#e8e8e2', fullDepth: false },
   { type: 'shelf',     label: 'Półka 1U',        height: 1, color: '#e9e9e9', fullDepth: true },
   { type: 'blank',     label: 'Zaślepka 1U',     height: 1, color: '#ffffff', fullDepth: false },
 ];
