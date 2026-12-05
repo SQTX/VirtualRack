@@ -86,6 +86,13 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 .prack .pinfo{font-size:10px;fill:#52606d}
 .prack.sel .foot{stroke:#3b82f6;stroke-width:2.5}
 .prack.bad .foot{fill:#f6c9c4;stroke:#e74c3c}
+.rhandle{fill:#3b82f6;fill-opacity:.0;stroke:none}
+.rhandle:hover,.rhandle.on{fill-opacity:.25}
+.rgrip{fill:#fff;stroke:#3b82f6;stroke-width:1.5;pointer-events:none}
+.plink path{fill:none;stroke-linejoin:round;stroke-linecap:round;opacity:.85}
+.plink .halo{stroke:#fff;opacity:.8}
+.plink text{font-size:10px;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px}
+.rack-title .warn{fill:#c0392b}
 `;
 
 // ---------- Stan ----------
@@ -123,6 +130,8 @@ function findDevice(id) {
   return null;
 }
 const LED_STATES = ['off', 'on', 'amber', 'red', 'blink'];
+const INFO_FIELDS = [['hostname', 'Hostname', 'text'], ['ip', 'Adres IP', 'text'], ['serial', 'Numer seryjny', 'text'],
+  ['owner', 'Właściciel / opiekun', 'text'], ['warranty', 'Gwarancja do', 'date'], ['notes', 'Notatki', 'area']];
 const cableOf = id => CABLES.find(c => c.id === id) || CABLES[0];
 const linkColor = l => l.color || cableOf(l.type).color;  // własny kolor albo kolor rodzaju kabla
 const linkAt = (devId, portId) => state.links.find(l => [l.a, l.b].some(e => e.dev === devId && e.port === portId));
@@ -313,12 +322,93 @@ function deviceSvg(rack, d, side, sx, top) {
     + `<text class="dlabel" x="${x + 8}" y="${y + h / 2 + 4}">${esc(label)}</text></g>`;
 }
 
-// czy tył urządzenia widać w przeciwnym widoku: zawsze przy pełnej głębokości,
-// a przy połowie - gdy ma tam kabel i nic innego nie zajmuje tych slotów
-function backVisible(rack, d, rearLinked) {
+// czy tył urządzenia widać w przeciwnym widoku: zawsze przy pełnej głębokości, a przy połowie -
+// gdy nic innego nie jest zamontowane w tych slotach po drugiej stronie (wtedy widać tamto urządzenie).
+// Cień urządzenia o połowie głębokości nie blokuje slotu: nadal można tam coś zamontować.
+function backVisible(rack, d) {
   if (d.fullDepth) return true;
   const opp = d.side === 'front' ? 'rear' : 'front';
-  return rearLinked.has(d.id) && canPlace(rack, { u: d.u, height: d.height, side: opp, fullDepth: false }, d.id);
+  return canPlace(rack, { u: d.u, height: d.height, side: opp, fullDepth: false }, d.id);
+}
+
+// ---------- Bilans szafy: moc i waga ----------
+// Szacunki [W, W na kolejne U, kg, kg na kolejne U] używane, dopóki urządzenie nie ma wpisanej własnej wartości.
+const TYPE_EST = {
+  server: [350, 150, 18, 9], storage: [400, 200, 26, 12], switch: [60, 40, 5, 3], router: [80, 60, 6, 4],
+  firewall: [100, 80, 6, 5], ups: [0, 0, 28, 14], pdu: [0, 0, 3, 1], strip: [0, 0, 2, 1], ats: [10, 0, 5, 2],
+  kvm: [40, 0, 10, 3], cooling: [60, 40, 4, 2], monitor: [15, 0, 3, 1], rpi: [30, 0, 3, 1], modem: [15, 0, 2, 1],
+  patch: [0, 0, 2, 1], organizer: [0, 0, 1, 1], shelf: [0, 0, 3, 1], blank: [0, 0, 0.5, 0.5],
+};
+const estOf = d => { const e = TYPE_EST[d.type] || [0, 0, 1, 1], k = d.height - 1; return { power: e[0] + e[1] * k, weight: e[2] + e[3] * k }; };
+const devPower = d => (d.power != null ? d.power : estOf(d).power);
+const devWeight = d => (d.weight != null ? d.weight : estOf(d).weight);
+const DEFAULT_POWER_LIMIT = 3680;  // jedna listwa 16 A / 230 V
+function rackStats(rack) {
+  const used = new Set();
+  rack.devices.forEach(d => { for (let u = d.u; u < d.u + d.height; u++) used.add(u); });
+  return {
+    usedU: used.size, freeU: rack.units - used.size,
+    power: rack.devices.reduce((n, d) => n + devPower(d), 0),
+    weight: Math.round(rack.devices.reduce((n, d) => n + devWeight(d), 0) * 10) / 10,
+    estimated: rack.devices.filter(d => d.power == null || d.weight == null).length,
+    powerLimit: rack.powerLimit || DEFAULT_POWER_LIMIT, maxWeight: rack.maxWeight || 0,
+  };
+}
+const rackOver = rack => { const st = rackStats(rack); return st.power > st.powerLimit || (st.maxWeight && st.weight > st.maxWeight); };
+const meter = (val, max, unit) => {
+  const pct = max ? Math.min(100, Math.round(val / max * 100)) : 0, over = max && val > max;
+  return `<div class="meter${over ? ' over' : ''}"><i style="width:${pct}%"></i></div><small>${val} ${unit}${max ? ` z ${max} ${unit} (${Math.round(val / max * 100)}%)` : ''}</small>`;
+};
+
+// ---------- Szacowana długość kabla ----------
+// W tej samej szafie: różnica wysokości + 60 cm na dojście do kanału bocznego.
+// Między szafami: w górę do koryta nad szafą (20 cm nad dachem), korytem wzdłuż osi planu i w dół; +10% zapasu.
+const U_CM = 4.445;
+const planCenter = rack => { const b = planBox(rack.plan); return { x: b.x + b.w / 2, y: b.y + b.h / 2 }; };
+function linkLength(l) {
+  if (l.length) return l.length;
+  if (l.b.ext !== undefined) return null;
+  const A = findDevice(l.a.dev), B = findDevice(l.b.dev);
+  if (!A || !B) return null;
+  const yOf = f => (f.d.u - 1 + f.d.height / 2) * U_CM;
+  let cm;
+  if (A.rack === B.rack) cm = Math.abs(yOf(A) - yOf(B)) + 60;
+  else {
+    ensurePlans();
+    const up = f => f.rack.units * U_CM + 20 - yOf(f) + 30;
+    const ca = planCenter(A.rack), cb = planCenter(B.rack);
+    cm = up(A) + up(B) + Math.abs(ca.x - cb.x) + Math.abs(ca.y - cb.y);
+  }
+  return Math.ceil(cm * 1.1 / 50) / 2;  // w metrach, w górę do 0,5 m
+}
+const lengthText = l => { const m = linkLength(l); return m == null ? '' : `${l.length ? '' : '~'}${String(m).replace('.', ',')} m`; };
+
+// kable między szafami na planie: wiązka na parę szaf, prowadzona korytem pod kątem prostym
+function planLinksSvg(ox, oy) {
+  const pairs = new Map();
+  for (const l of state.links) {
+    if (l.b.ext !== undefined) continue;
+    const A = findDevice(l.a.dev), B = findDevice(l.b.dev);
+    if (!A || !B || A.rack === B.rack) continue;
+    const key = [A.rack.id, B.rack.id].sort().join('|');
+    if (!pairs.has(key)) pairs.set(key, { a: A.rack, b: B.rack, links: [] });
+    pairs.get(key).links.push(l);
+  }
+  let o = '', i = 0;
+  for (const { a, b, links } of pairs.values()) {
+    const ca = planCenter(a), cb = planCenter(b), off = ((i++ % 5) - 2) * 6;
+    const ax = ox + ca.x * PLAN_S, ay = oy + ca.y * PLAN_S + off, bx = ox + cb.x * PLAN_S + off, by = oy + cb.y * PLAN_S;
+    const path = `M${ax} ${ay}H${bx}V${by}`;
+    const colors = new Set(links.map(linkColor)), color = colors.size === 1 ? [...colors][0] : '#52606d';
+    const w = Math.min(7, 1.5 + links.length);
+    const longest = Math.max(...links.map(l => linkLength(l) || 0));
+    const [tx, ty] = Math.abs(ax - bx) > 40 ? [(ax + bx) / 2, ay - 5] : [bx + 6, (ay + by) / 2];
+    o += `<g class="plink"><title>${esc(`${a.name} ↔ ${b.name}\n` + links.map(l => `${l.name ? l.name + ': ' : ''}${endText(l.a)} ↔ ${endText(l.b)} · ${cableOf(l.type).name} · ${lengthText(l)}`).join('\n'))}</title>`
+      + `<path class="halo" d="${path}" stroke-width="${w + 3}"/><path d="${path}" stroke="${color}" stroke-width="${w}"/>`
+      + `<circle cx="${ax}" cy="${ay}" r="4" fill="${color}" stroke="#fff"/><circle cx="${bx}" cy="${by}" r="4" fill="${color}" stroke="#fff"/>`
+      + `<text x="${tx}" y="${ty}" text-anchor="${Math.abs(ax - bx) > 40 ? 'middle' : 'start'}">${links.length}× · do ${String(longest).replace('.', ',')} m</text></g>`;
+  }
+  return o;
 }
 
 // ---------- Plan pomieszczenia (widok z góry) ----------
@@ -379,6 +469,15 @@ function renderPlan() {
       + (temp ? `<text class="pinfo" x="${x + w / 2}" y="${y + h / 2 + 22}" text-anchor="middle">${esc(sensorText(temp))}</text>` : '')
       + '</g>';
   });
+  if (showLinks) out += planLinksSvg(ox, oy);
+  // uchwyty do zmiany rozmiaru pomieszczenia: prawa i dolna ściana oraz narożnik
+  const rx = ox + room.w * S, ry = oy + room.d * S, on = m => (drag && drag.room === m ? ' on' : '');
+  out += `<rect class="rhandle${on('w')}" data-h="w" x="${rx - 6}" y="${oy}" width="12" height="${room.d * S - 8}" style="cursor:ew-resize"/>`
+    + `<rect class="rhandle${on('d')}" data-h="d" x="${ox}" y="${ry - 6}" width="${room.w * S - 8}" height="12" style="cursor:ns-resize"/>`
+    + `<rect class="rhandle${on('wd')}" data-h="wd" x="${rx - 9}" y="${ry - 9}" width="18" height="18" style="cursor:nwse-resize"/>`
+    + `<rect class="rgrip" x="${rx - 5}" y="${ry - 5}" width="10" height="10" rx="2"/>`
+    + `<rect class="rgrip" x="${rx - 3}" y="${oy + room.d * S / 2 - 12}" width="6" height="24" rx="3"/>`
+    + `<rect class="rgrip" x="${ox + room.w * S / 2 - 12}" y="${ry - 3}" width="24" height="6" rx="3"/>`;
   const W = PLAN_PAD * 2 + room.w * S, H = PLAN_PAD * 2 + room.d * S;
   svg.setAttribute('width', W);
   svg.setAttribute('height', H);
@@ -392,8 +491,6 @@ function render() {
   const maxU = n ? Math.max(...state.racks.map(r => r.units)) : 0;
   views = [];
   let out = `<style>${SVG_CSS}${getMiniCss()}</style>`;
-  // urządzenia z kablem wpiętym z tyłu: ich tył pokazujemy po drugiej stronie nawet przy połowie głębokości
-  const rearLinked = new Set(state.links.flatMap(l => [l.a, l.b]).filter(e => e.port && e.port.startsWith('r:')).map(e => e.dev));
   state.racks.forEach((rack, i) => {
     const bx = PAD + i * (BLOCK_W + RACK_GAP);
     const sensors = rack.sensors || [];
@@ -402,7 +499,7 @@ function render() {
     const selR = selected && selected.kind === 'rack' && selected.rackId === rack.id;
     out += `<g class="rack-title${selR ? ' sel' : ''}" data-rack="${esc(rack.id)}">`
       + `<rect x="${bx + GUT - 6}" y="${top - TITLE_H + 6}" width="${BLOCK_W - GUT + 12}" height="28" rx="4"/>`
-      + `<text x="${bx + GUT + (BLOCK_W - GUT) / 2}" y="${top - TITLE_H + 25}" text-anchor="middle">${esc(rack.name)} · ${rack.units}U</text>`
+      + `<text x="${bx + GUT + (BLOCK_W - GUT) / 2}" y="${top - TITLE_H + 25}" text-anchor="middle"${rackOver(rack) ? ' class="warn"' : ''}>${rackOver(rack) ? '⚠ ' : ''}${esc(rack.name)} · ${rack.units}U</text>`
       + sensorPills(sensors, bx + GUT - 6, top - TITLE_H + 40, BLOCK_W - GUT + 12) + '</g>';
     viewSides().forEach((side, j) => {
       const sx = bx + j * (VIEW_W + GAP) + GUT;
@@ -416,7 +513,7 @@ function render() {
         out += `<text class="unum" x="${sx - 10}" y="${y + U_H / 2 + 4}" text-anchor="end">${u}</text>`;
       }
       rack.devices.forEach(d => {
-        if (d.side === side || backVisible(rack, d, rearLinked)) out += deviceSvg(rack, d, side, sx, top);
+        if (d.side === side || backVisible(rack, d)) out += deviceSvg(rack, d, side, sx, top);
       });
     });
   });
@@ -437,7 +534,7 @@ function renderProps() {
     propsBody.innerHTML = `<h2>Pomieszczenie</h2>
       <label class="field row"><span>Szerokość</span><input id="p-room-w" type="number" min="1.2" max="60" step="0.1" value="${room.w / 100}"> m</label>
       <label class="field row"><span>Głębokość</span><input id="p-room-d" type="number" min="1.2" max="60" step="0.1" value="${room.d / 100}"> m</label>
-      <p class="hint">Przeciągnij szafę, żeby ją ustawić (skok ${SNAP} cm).<br>R – obróć zaznaczoną szafę o 90°<br>Dwuklik – przejdź do widoku szafy<br>Szafy: ${state.racks.length}</p>`;
+      <p class="hint">Rozmiar zmienisz też myszą: złap prawą lub dolną ścianę albo narożnik.<br><br>Przeciągnij szafę, żeby ją ustawić (skok ${SNAP} cm).<br>Kable między szafami pokazuje przycisk „Połączenia".<br>R – obróć zaznaczoną szafę o 90°<br>Dwuklik – przejdź do widoku szafy<br>Szafy: ${state.racks.length}</p>`;
     const setRoom = key => e => {
       const v = Math.round(Number(e.target.value) * 100);
       if (!(v >= 120 && v <= 6000)) return fail('Wymiar pomieszczenia: 1,2–60 m');
@@ -461,10 +558,16 @@ function renderProps() {
       <div class="field"><span>Koniec B${l.b.ext !== undefined ? ' (końcówka spoza szafy)' : ''}</span><b>${esc(endText(l.b))}</b></div>
       <label class="field"><span>Kabel</span><select id="p-ltype">${usable.map(c => `<option value="${c.id}"${c.id === l.type ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       <label class="field"><span>Nazwa połączenia</span><input id="p-lname" type="text" maxlength="60" placeholder="np. uplink-1, K-0147" value="${esc(l.name || '')}"></label>
+      ${l.b.ext === undefined ? `<label class="field row"><span>Długość</span><input id="p-llen" type="number" min="0" step="0.5" placeholder="${linkLength({ ...l, length: 0 })}" value="${l.length || ''}"> m</label>
+      <p class="hint">Puste = szacunek z położenia urządzeń i szaf na planie (z 10% zapasu).</p>` : ''}
       <div class="field row"><span>Kolor</span><input id="p-lcolor" type="color" value="${esc(linkColor(l))}">
         <button id="p-lcolor-reset"${l.color ? '' : ' disabled'} title="Wróć do koloru rodzaju kabla">Domyślny</button></div>
       <button id="p-del" class="danger">Usuń połączenie</button>`;
     document.getElementById('p-ltype').onchange = e => mutate(() => { l.type = e.target.value; });
+    if (document.getElementById('p-llen')) document.getElementById('p-llen').onchange = e => mutate(() => {
+      const v = Math.round(Number(e.target.value) * 10) / 10;
+      if (v > 0) l.length = v; else delete l.length;
+    });
     document.getElementById('p-lname').onchange = e => mutate(() => {
       const v = e.target.value.trim();
       if (v) l.name = v; else delete l.name;
@@ -478,11 +581,18 @@ function renderProps() {
   if (!rack) { selected = null; return renderProps(); }
 
   if (selected.kind === 'rack') {
+    const st = rackStats(rack);
     propsBody.innerHTML = `
       <label class="field"><span>Nazwa szafy</span><input id="p-name" type="text" value="${esc(rack.name)}"></label>
       <label class="field row"><span>Wysokość</span><input id="p-units" type="number" min="1" max="60" value="${rack.units}"> U</label>
-      <p class="hint">Urządzeń: ${rack.devices.length}</p>
       <button id="p-del" class="danger">Usuń szafę</button>
+      <h2 class="sub">Bilans szafy</h2>
+      <div class="bal"><span>Miejsce</span>${meter(st.usedU, rack.units, 'U')}</div>
+      <div class="bal"><span>Pobór mocy</span>${meter(st.power, st.powerLimit, 'W')}</div>
+      <div class="bal"><span>Waga sprzętu</span>${meter(st.weight, st.maxWeight, 'kg')}</div>
+      <label class="field row"><span>Limit mocy</span><input id="p-plimit" type="number" min="0" step="10" placeholder="${DEFAULT_POWER_LIMIT}" value="${rack.powerLimit || ''}"> W</label>
+      <label class="field row"><span>Nośność</span><input id="p-wlimit" type="number" min="0" step="10" placeholder="brak" value="${rack.maxWeight || ''}"> kg</label>
+      <p class="hint">Urządzeń: ${rack.devices.length}, wolne: ${st.freeU} U.${st.estimated ? ` ${st.estimated} z nich ma moc lub wagę szacowaną z typu – wpisz dokładne wartości we właściwościach urządzenia.` : ''}</p>
       <h2 class="sub">Czujniki</h2>
       <div id="p-sensors">${(rack.sensors || []).map(sn => `<div class="sensor" data-id="${esc(sn.id)}">
         <span>${esc(SENSOR_TYPES[sn.type].name)}</span>
@@ -515,6 +625,12 @@ function renderProps() {
       const row = e.target.closest('.sensor');
       if (row && e.target.tagName === 'BUTTON') mutate(() => { rack.sensors = rack.sensors.filter(x => x.id !== row.dataset.id); });
     };
+    const setLimit = key => e => mutate(() => {
+      const v = Math.round(Number(e.target.value));
+      if (v > 0) rack[key] = v; else delete rack[key];
+    });
+    document.getElementById('p-plimit').onchange = setLimit('powerLimit');
+    document.getElementById('p-wlimit').onchange = setLimit('maxWeight');
     document.getElementById('p-name').onchange = e => mutate(() => { rack.name = e.target.value.trim() || rack.name; });
     document.getElementById('p-units').onchange = e => {
       const units = Math.round(Number(e.target.value));
@@ -532,6 +648,7 @@ function renderProps() {
 
   const d = rack.devices.find(x => x.id === selected.deviceId);
   if (!d) { selected = null; return renderProps(); }
+  const info = d.info || {};
   propsBody.innerHTML = `
     <label class="field"><span>Etykieta</span><input id="p-label" type="text" value="${esc(d.label)}"></label>
     <label class="field row"><span>Pozycja (dolny U)</span><input id="p-u" type="number" min="1" max="${rack.units}" value="${d.u}"></label>
@@ -544,6 +661,15 @@ function renderProps() {
     <p class="hint">Szafa: ${esc(rack.name)} · U${d.u}${d.height > 1 ? '–U' + (d.u + d.height - 1) : ''}</p>
     <button id="p-view">Widok fizyczny / porty</button>
     <button id="p-del" class="danger">Usuń urządzenie</button>
+    <h2 class="sub">Moc i waga</h2>
+    <label class="field row"><span>Pobór mocy</span><input id="p-power" type="number" min="0" step="5" placeholder="${estOf(d).power}" value="${d.power != null ? d.power : ''}"> W</label>
+    <label class="field row"><span>Waga</span><input id="p-weight" type="number" min="0" step="0.5" placeholder="${estOf(d).weight}" value="${d.weight != null ? d.weight : ''}"> kg</label>
+    <p class="hint">Puste = szacunek dla typu urządzenia (szary podpowiedź w polu).</p>
+    <h2 class="sub">Inwentarz</h2>
+    <div id="p-info">${INFO_FIELDS.map(([k, name, type]) => `<label class="field"><span>${name}</span>${type === 'area'
+      ? `<textarea data-k="${k}" rows="3" maxlength="1000">${esc(info[k] || '')}</textarea>`
+      : `<input data-k="${k}" type="${type}" maxlength="120" value="${esc(info[k] || '')}">`}</label>`).join('')}</div>
+    ${info.warranty && info.warranty < new Date().toISOString().slice(0, 10) ? '<p class="hint err">Gwarancja wygasła.</p>' : ''}
     <div id="p-conns"></div>`;
   const conns = state.links.filter(l => [l.a, l.b].some(e => e.dev === d.id));
   if (conns.length) {
@@ -562,6 +688,20 @@ function renderProps() {
     const cand = { ...d, ...patch };
     if (!canPlace(rack, cand, d.id)) return fail('Kolizja albo poza szafą');
     mutate(() => Object.assign(d, patch));
+  };
+  const setNum = key => e => mutate(() => {
+    const v = e.target.value.trim() === '' ? NaN : Math.round(Number(e.target.value) * 10) / 10;
+    if (v >= 0) d[key] = v; else delete d[key];
+  });
+  document.getElementById('p-power').onchange = setNum('power');
+  document.getElementById('p-weight').onchange = setNum('weight');
+  document.getElementById('p-info').onchange = e => {
+    const k = e.target.dataset.k;
+    if (k) mutate(() => {
+      const next = { ...(d.info || {}) }, v = e.target.value.trim();
+      if (v) next[k] = v; else delete next[k];
+      if (Object.keys(next).length) d.info = next; else delete d.info;
+    });
   };
   document.getElementById('p-label').onchange = e => mutate(() => { d.label = e.target.value.trim() || d.label; });
   document.getElementById('p-u').onchange = e => tryChange({ u: Math.round(Number(e.target.value)) || 0 });
@@ -662,6 +802,8 @@ function normalize(data) {
           w: [60, 80].includes(r.plan.w) ? r.plan.w : 60, d: [60, 80, 100, 120].includes(r.plan.d) ? r.plan.d : 100,
         },
       } : {}),
+      ...(Number(r.powerLimit) > 0 ? { powerLimit: Math.round(Number(r.powerLimit)) } : {}),
+      ...(Number(r.maxWeight) > 0 ? { maxWeight: Math.round(Number(r.maxWeight)) } : {}),
       ...(Array.isArray(r.sensors) ? {
         sensors: r.sensors.filter(x => x && SENSOR_TYPES[x.type])
           .map(x => ({ id: String(x.id || uid()), type: x.type, value: String(x.value == null ? '' : x.value).slice(0, 12) })),
@@ -681,6 +823,12 @@ function normalize(data) {
             .filter(([, v]) => v && typeof v.label === 'string' && v.label)
             .map(([k, v]) => [k, { label: v.label }])),
         } : {}),
+        ...(d.power != null && Number(d.power) >= 0 ? { power: Math.round(Number(d.power) * 10) / 10 } : {}),
+        ...(d.weight != null && Number(d.weight) >= 0 ? { weight: Math.round(Number(d.weight) * 10) / 10 } : {}),
+        ...(d.info && typeof d.info === 'object' ? {
+          info: Object.fromEntries(INFO_FIELDS.filter(([k]) => typeof d.info[k] === 'string' && d.info[k].trim())
+            .map(([k, , type]) => [k, d.info[k].trim().slice(0, type === 'area' ? 1000 : 120)])),
+        } : {}),
         ...(d.leds && typeof d.leds === 'object' ? {
           leds: Object.fromEntries(Object.entries(d.leds).filter(([, v]) => LED_STATES.includes(v))),
         } : {}),
@@ -697,6 +845,7 @@ function normalize(data) {
       type: l.type,
       ...(typeof l.name === 'string' && l.name.trim() ? { name: l.name.trim().slice(0, 60) } : {}),
       ...(/^#[0-9a-fA-F]{6}$/.test(l.color) ? { color: l.color } : {}),
+      ...(Number(l.length) > 0 ? { length: Math.round(Number(l.length) * 10) / 10 } : {}),
     }));
   const dim = v => Math.min(6000, Math.max(120, Math.round(Number(v)) || 0));
   const room = data.room && typeof data.room === 'object' ? { room: { w: dim(data.room.w), d: dim(data.room.d) } } : {};
@@ -802,6 +951,16 @@ function endDrag() {
   if (ghost) ghost.setAttribute('visibility', 'hidden');
 }
 
+// rozmiar pomieszczenia przy ciągnięciu ściany: skok 10 cm, nie mniej niż zajmują szafy
+function roomTarget(ev) {
+  const fit = key => Math.max(120, ...state.racks.filter(r => r.plan).map(r => { const b = planBox(r.plan); return key === 'w' ? b.x + b.w : b.y + b.h; }));
+  const dim = (key, start, delta) => Math.min(6000, Math.max(fit(key), Math.round((start + delta / PLAN_S) / SNAP) * SNAP));
+  return {
+    w: drag.room.includes('w') ? dim('w', drag.w0, ev.clientX - drag.sx) : drag.w0,
+    d: drag.room.includes('d') ? dim('d', drag.d0, ev.clientY - drag.sy) : drag.d0,
+  };
+}
+
 // pozycja szafy na planie wynikająca z położenia kursora (ze skokiem i w granicach pomieszczenia)
 function planTarget(ev) {
   const rack = findRack(drag.rackId);
@@ -819,6 +978,15 @@ window.addEventListener('pointermove', ev => {
     if (Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 4) return;
     drag.moved = true;
     document.body.classList.add('dragging');
+  }
+  if (drag.room) {
+    state.room = roomTarget(ev);
+    renderPlan();
+    dragTag.hidden = false;
+    dragTag.textContent = `Pomieszczenie: ${(state.room.w / 100).toFixed(1)} × ${(state.room.d / 100).toFixed(1)} m`;
+    dragTag.style.left = ev.clientX + 14 + 'px';
+    dragTag.style.top = ev.clientY + 14 + 'px';
+    return;
   }
   if (drag.plan) {
     const t = planTarget(ev), el = svg.querySelector(`.prack[data-rack="${CSS.escape(drag.rackId)}"]`);
@@ -858,6 +1026,14 @@ window.addEventListener('pointerup', ev => {
   if (!drag) return;
   const dr = drag;
   const moved = dr.moved || Math.hypot(ev.clientX - dr.sx, ev.clientY - dr.sy) >= 4;
+  if (dr.room) {
+    const next = moved ? roomTarget(ev) : { w: dr.w0, d: dr.d0 };
+    endDrag();
+    if (dr.hadRoom) state.room = { w: dr.w0, d: dr.d0 }; else delete state.room;  // stan sprzed ciągnięcia, żeby Cofnij działało
+    if (next.w === dr.w0 && next.d === dr.d0) return refresh();
+    mutate(() => { state.room = next; });
+    return setStatus('');
+  }
   if (dr.plan) {
     const t = moved ? planTarget(ev) : null;
     endDrag();
@@ -890,6 +1066,14 @@ window.addEventListener('pointerup', ev => {
 svg.addEventListener('pointerdown', ev => {
   if (ev.button !== 0) return;
   if (viewMode === 'plan') {
+    const handle = ev.target.closest('.rhandle');
+    if (handle) {
+      const room = roomOf();
+      selected = null;
+      drag = { room: handle.dataset.h, w0: room.w, d0: room.d, hadRoom: !!state.room, sx: ev.clientX, sy: ev.clientY, moved: false };
+      ev.preventDefault();
+      return refresh();
+    }
     const el = ev.target.closest('.prack');
     selected = null;
     if (el) {
@@ -1019,7 +1203,7 @@ document.getElementById('toggle-route').onclick = () => {
   refresh();
 };
 document.getElementById('pending-cancel').onclick = () => { pending = null; refresh(); };
-document.getElementById('export-svg').onclick = () => {
+function exportSvg() {
   const keep = selected;
   selected = null;
   render();
@@ -1027,8 +1211,8 @@ document.getElementById('export-svg').onclick = () => {
   selected = keep;
   render();
   download(viewMode === 'plan' ? 'plan.svg' : 'szafy.svg', text, 'image/svg+xml');
-};
-document.getElementById('export-json').onclick = () => download(`${state.name}.json`, JSON.stringify(state, null, 2), 'application/json');
+}
+const exportJson = () => download(`${state.name}.json`, JSON.stringify(state, null, 2), 'application/json');
 document.getElementById('import-json').onclick = () => document.getElementById('import-file').click();
 document.getElementById('import-file').onchange = async e => {
   const file = e.target.files[0];
@@ -1046,6 +1230,7 @@ document.getElementById('import-file').onchange = async e => {
 };
 
 window.addEventListener('keydown', ev => {
+  if (!document.getElementById('report').hidden) return;  // otwarty raport / etykiety
   if (isDeviceViewOpen()) { if (ev.key === 'Escape') closeDeviceView(); return; }
   if (ev.key === 'Escape' && drag) return endDrag();
   if (ev.key === 'Escape' && pending) { pending = null; return refresh(); }

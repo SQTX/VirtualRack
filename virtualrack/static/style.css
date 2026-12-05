@@ -144,4 +144,49 @@ h2.sub { margin-top: 18px; }
 
 /* widok planu: paleta urządzeń i przełączniki widoku szaf nie mają zastosowania */
 body.plan-mode #palette { opacity: .45; pointer-events: none; }
-body.plan-mode #toggle-rear, body.plan-mode #toggle-links, body.plan-mode #toggle-route { opacity: .45; pointer-events: none; }
+body.plan-mode #toggle-rear, body.plan-mode #toggle-route { opacity: .45; pointer-events: none; }
+
+/* bilans szafy */
+.bal { margin: 6px 0; }
+.bal span { display: block; font-size: 12px; color: #52606d; }
+.bal small { color: #52606d; }
+.meter { height: 8px; background: #e6eaee; border-radius: 4px; overflow: hidden; margin: 3px 0; }
+.meter i { display: block; height: 100%; background: #3b82f6; }
+.meter.over i { background: #e5383b; }
+.meter.over + small { color: #c0392b; font-weight: 600; }
+.hint.err { color: #c0392b; }
+#props textarea { width: 100%; font: inherit; resize: vertical; box-sizing: border-box; }
+
+/* wyszukiwarka */
+#search-box { position: relative; flex: none; }
+#search { width: 210px; }
+#search-results { position: absolute; top: 100%; left: 0; z-index: 30; width: 380px; max-height: 60vh; overflow: auto;
+  background: #fff; border: 1px solid #c3cbd3; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.15); margin-top: 4px; }
+#search-results div { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid #eef1f4; font-size: 12px; }
+#search-results div:hover, #search-results div.cur { background: #eef6ff; }
+#search-results b { display: block; font-size: 13px; }
+#search-results small { color: #6b7785; }
+#search-results p { margin: 0; padding: 10px; color: #6b7785; font-size: 12px; }
+
+/* raport i etykiety do druku */
+#report { position: fixed; inset: 0; z-index: 100; background: #fff; overflow: auto; padding: 24px 32px; color: #1f2933; }
+#report .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+#report .bar span { color: #6b7785; font-size: 12px; }
+#report h1 { font-size: 20px; margin: 0 0 4px; }
+#report h2 { font-size: 15px; margin: 22px 0 6px; text-transform: none; letter-spacing: 0; color: #1f2933; }
+#report table { border-collapse: collapse; width: 100%; font-size: 11px; }
+#report th, #report td { border: 1px solid #c3cbd3; padding: 3px 6px; text-align: left; vertical-align: top; }
+#report th { background: #eef1f4; }
+#report .labels { display: grid; grid-template-columns: repeat(auto-fill, 62mm); gap: 3mm; }
+#report .lab { width: 62mm; height: 24mm; box-sizing: border-box; border: 1px dashed #8a949e; border-left: 3mm solid #888; padding: 1.5mm 2mm;
+  font-size: 8.5pt; line-height: 1.25; overflow: hidden; break-inside: avoid; }
+#report .lab b { display: block; font-size: 10pt; }
+#report .lab small { color: #52606d; }
+@media print {
+  body > *:not(#report) { display: none !important; }
+  #report { position: static; padding: 0; overflow: visible; }
+  #report .bar { display: none; }
+  #report .lab, #report th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+#export-menu { flex: none; width: auto; }
+#p-plimit, #p-wlimit, #p-power, #p-weight, #p-llen { width: 84px; }

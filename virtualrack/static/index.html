@@ -22,10 +22,19 @@
   <button id="toggle-rear" class="toggle" title="Pokaż / ukryj widok tyłu szaf">Tył szaf</button>
   <button id="toggle-links" class="toggle" title="Pokaż / ukryj kable na rysunku szaf">Połączenia</button>
   <button id="toggle-route" class="toggle" title="Prowadź kable kanałami przy boku szafy zamiast łukami">Kable bokiem</button>
-  <button id="export-svg">Eksport SVG</button>
-  <button id="export-json">Eksport JSON</button>
+  <select id="export-menu" title="Eksport bieżącej serwerowni">
+    <option value="">Eksport…</option>
+    <option value="report">Raport do druku / PDF</option>
+    <option value="labels">Etykiety kabli do druku</option>
+    <option value="csv-devices">Lista urządzeń (CSV)</option>
+    <option value="csv-links">Tabela połączeń (CSV)</option>
+    <option value="svg">Rysunek (SVG)</option>
+    <option value="json">Dane (JSON)</option>
+  </select>
   <button id="import-json">Import JSON</button>
   <input id="import-file" type="file" accept="application/json,.json" hidden>
+  <span class="sep"></span>
+  <span id="search-box"><input id="search" type="search" placeholder="Szukaj: nazwa, IP, nr seryjny…" autocomplete="off"><div id="search-results" hidden></div></span>
   <span id="pending" hidden><span id="pending-text"></span><button id="pending-cancel">Anuluj</button></span>
   <span id="status"></span>
 </header>
@@ -43,6 +52,7 @@
   </aside>
 </main>
 <div id="drag-tag" hidden></div>
+<div id="report" hidden></div>
 <div id="dv-modal" hidden>
   <div id="dv-window" role="dialog" aria-modal="true">
     <header>
@@ -66,5 +76,6 @@
 <script src="models.js"></script>
 <script src="app.js"></script>
 <script src="device-view.js"></script>
+<script src="report.js"></script>
 </body>
 </html>
