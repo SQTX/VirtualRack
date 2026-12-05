@@ -9,10 +9,16 @@
 <body>
 <header id="toolbar">
   <strong class="brand">VirtualRack</strong>
+  <label>Serwerownia <select id="project" title="Bieżąca serwerownia (projekt)"></select></label>
+  <button id="project-new" title="Nowa serwerownia">+ Nowa</button>
+  <button id="project-rename" title="Zmień nazwę serwerowni">Nazwa</button>
+  <button id="project-delete" class="danger" title="Usuń serwerownię">Usuń</button>
+  <span class="sep"></span>
   <label>Wysokość <input id="new-units" type="number" min="1" max="60" value="42"> U</label>
   <button id="add-rack">+ Szafa</button>
   <span class="sep"></span>
   <button id="undo" title="Ctrl+Z">Cofnij</button>
+  <button id="toggle-rear" class="toggle" title="Pokaż / ukryj widok tyłu szaf">Tył szaf</button>
   <button id="toggle-links" class="toggle" title="Pokaż / ukryj kable na rysunku szaf">Połączenia</button>
   <button id="toggle-route" class="toggle" title="Prowadź kable kanałami przy boku szafy zamiast łukami">Kable bokiem</button>
   <button id="export-svg">Eksport SVG</button>
@@ -26,6 +32,7 @@
   <aside id="palette">
     <h2>Urządzenia</h2>
     <p class="hint">Przeciągnij na slot w szafie</p>
+    <input id="palette-filter" type="search" placeholder="Szukaj urządzenia…">
     <div id="palette-list"></div>
   </aside>
   <section id="stage"><svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg></section>

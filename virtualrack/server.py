@@ -40,8 +40,10 @@ class LayoutStore:
                 return dict(EMPTY_LAYOUT)
 
     def save(self, layout: dict) -> None:
-        if not isinstance(layout, dict) or not isinstance(layout.get("racks"), list):
-            raise ValueError("layout must be an object with a 'racks' list")
+        # nowy format: {"projects": [...]}; stary: pojedynczy uklad {"racks": [...]}
+        if not isinstance(layout, dict) or not (
+                isinstance(layout.get("projects"), list) or isinstance(layout.get("racks"), list)):
+            raise ValueError("layout must be an object with a 'projects' (or legacy 'racks') list")
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(self.path.suffix + ".tmp")

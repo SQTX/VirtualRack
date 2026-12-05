@@ -16,6 +16,12 @@ const VENDOR_STYLE = {
   Cisco:    { color: '#d3dadd', accent: '#049fd9' },
   Dell:     { color: '#2f3439', accent: '#007db8' },
   Fortinet: { color: '#eceeef', accent: '#da291c' },
+  APC:      { color: '#2b2e31', accent: '#3dcd58' },
+  Eaton:    { color: '#2a2d30', accent: '#005eb8' },
+  HPE:      { color: '#33383d', accent: '#01a982' },
+  MikroTik: { color: '#e9eaeb', accent: '#293239' },
+  Ubiquiti: { color: '#dfe2e5', accent: '#006fff' },
+  Synology: { color: '#2a2c2f', accent: '#f5a623' },
 };
 const CISCO_DARK = '#454c52';
 
@@ -118,10 +124,61 @@ const VENDOR_MODELS = [
   ['Fortinet', 'FortiSwitch 424E', 'switch', 1,
     [P.mgmt(), P.usb, P.leds('PWR', 'ALM', 'PSU', 'MGT'), P.sp, P.rj(24, '1-24'), P.sfp(4, 'SFP+ 25-28', 1)],
     [P.gap(200), P.con, P.fans(1), P.gap(60), P.c14, P.c14]],
+
+  // Poniższe układy (APC, Eaton, HPE, MikroTik, Ubiquiti, Synology) są orientacyjne:
+  // liczba i rodzaj portów wg specyfikacji, rozmieszczenie uproszczone.
+  // ---------- APC ----------
+  ['APC', 'Smart-UPS SMT1500RMI2U', 'ups', 2,
+    [P.vent(180), { k: 'lcd', w: 140 }, P.leds('ONLINE', 'BATT', 'FAULT'), P.pwr, P.vent(180)],
+    [P.c14n(1, 'IN'), P.slot(90, 'SmartSlot'), P.usb, P.mgmt('SERIAL'), P.sp, P.c14n(4, 'OUT 1-4')]],
+  ['APC', 'Smart-UPS SRT3000RMXLI', 'ups', 2,
+    [P.vent(175), { k: 'lcd', w: 150 }, P.leds('ONLINE', 'BATT', 'FAULT'), P.pwr, P.vent(175)],
+    [P.c14n(1, 'IN'), P.slot(90, 'SmartSlot'), P.mgmt('NET'), P.usb, P.mgmt('SERIAL'), P.sp, P.c14n(8, 'OUT 1-8')]],
+  ['APC', 'Rack PDU AP7921B (8×C13)', 'pdu', 1,
+    [P.c14n(1, 'IN'), { k: 'lcd', w: 70 }, P.mgmt('NET'), P.mgmt('SERIAL'), P.leds('STATUS'), P.sp, P.c14n(8, 'OUT 1-8')],
+    [P.note('Brak złączy z tej strony')]],
+  // ---------- Eaton ----------
+  ['Eaton', '5PX 1500i RT2U', 'ups', 2,
+    [P.vent(230), { k: 'lcd', w: 150 }, P.pwr, P.vent(230)],
+    [P.c14n(1, 'IN'), P.slot(90, 'Network-MS'), P.usb, P.mgmt('RS232'), P.sp, P.c14n(8, 'OUT 1-8')]],
+  ['Eaton', '9PX 3000i RT2U', 'ups', 2,
+    [P.vent(230), { k: 'lcd', w: 150 }, P.pwr, P.vent(230)],
+    [P.c14n(1, 'IN'), P.slot(90, 'Network-M2'), P.usb, P.mgmt('RS232'), P.fans(1), P.sp, P.c14n(8, 'OUT 1-8')]],
+  ['Eaton', 'ATS 16 (EATS16N)', 'ats', 1,
+    [P.c14n(2, 'IN A/B'), { k: 'lcd', w: 80 }, P.leds('A', 'B', 'OUT'), P.mgmt('NET'), P.sp, P.c14n(8, 'OUT 1-8')],
+    [P.note('Brak złączy z tej strony')]],
+  // ---------- HPE ----------
+  ['HPE', 'ProLiant DL360 Gen10', 'server', 1,
+    [P.bays(8, 1, 62), P.sp, P.usb, P.leds('UID', 'HEALTH', 'NIC'), P.pwr],
+    [P.slot(120, 'PCIe 1'), P.slot(120, 'PCIe 2'), P.rj(4, 'NIC 1-4', 1), P.mgmt('iLO'), P.vga, P.usb2, P.sp, P.psu(2)]],
+  ['HPE', 'ProLiant DL380 Gen10', 'server', 2,
+    [P.bays(24, 3, 26), P.sp, P.usb, P.leds('UID', 'HEALTH', 'NIC'), P.pwr],
+    { rows: [
+      [P.slot(190, 'PCIe riser 1'), P.slot(190, 'PCIe riser 2'), P.slot(190, 'PCIe riser 3')],
+      [P.rj(4, 'NIC 1-4', 1), P.mgmt('iLO'), P.vga, P.usb2, P.sp, P.psu(2)],
+    ] }],
+  // ---------- MikroTik ----------
+  ['MikroTik', 'CCR2004-16G-2S+', 'router', 1,
+    [P.con, P.usb, P.leds('PWR', 'USR'), P.rj(16, 'ether 1-16', 2, 8), P.sfp(2, 'SFP+ 1-2', 1), P.sp, { k: 'lcd', w: 60 }],
+    [P.fans(2), P.vent(300), P.sp, P.c14, P.c14]],
+  ['MikroTik', 'CRS326-24G-2S+RM', 'switch', 1,
+    [P.con, P.leds('PWR', 'USR'), P.rj(24, 'ether 1-24', 2, 12), P.sfp(2, 'SFP+ 1-2', 1)],
+    [P.vent(420), P.sp, P.c14]],
+  // ---------- Ubiquiti ----------
+  ['Ubiquiti', 'UniFi USW-Pro-48', 'switch', 1,
+    [{ k: 'lcd', w: 46 }, P.rj(48, '1-48', 2, 12), P.sfp(4, 'SFP+ 49-52')],
+    [P.fans(2), P.vent(300), P.sp, P.slot(60, 'RPS'), P.c14]],
+  ['Ubiquiti', 'UniFi Dream Machine Pro', 'router', 1,
+    [{ k: 'lcd', w: 46 }, P.slot(110, 'HDD 3,5"'), P.rj(8, 'LAN 1-8', 2), P.named(P.rj(1, 'WAN', 1), ['WAN 9']), P.named(P.sfp(2, 'SFP+', 1), ['WAN 10', 'LAN 11'])],
+    [P.vent(380), P.sp, P.slot(60, 'RPS'), P.c14]],
+  // ---------- Synology ----------
+  ['Synology', 'RackStation RS1221+', 'storage', 2,
+    [P.bays(8, 2, 120), P.sp, P.leds('STATUS', 'ALERT'), P.pwr],
+    [P.fans(3), P.rj(4, 'LAN 1-4', 1), P.usb2, P.slot(90, 'PCIe'), P.slot(50, 'eSATA'), P.sp, P.c14]],
 ].map(([vendor, name, type, height, front, rear, color]) => ({
   vendor, model: `${vendor} ${name}`, label: name, type, height, front, rear,
   color: color || VENDOR_STYLE[vendor].color, accent: VENDOR_STYLE[vendor].accent,
-  fullDepth: type === 'server' || type === 'storage',
+  fullDepth: type === 'server' || type === 'storage' || type === 'ups',
 }));
 
 const MODEL_BY_ID = Object.fromEntries(VENDOR_MODELS.map(m => [m.model, m]));
@@ -150,6 +207,18 @@ function genericModel(type, height) {
       rear: [P.fans(1), P.c14n(6, 'OUT 1-6'), P.sp, P.mgmt('SNMP'), P.c14n(1, 'IN')],
     };
     case 'pdu': return { front: [P.pwr, P.c14n(8, 'OUT 1-8')], rear: [P.c14n(1, 'IN')] };
+    case 'strip': return { front: [P.pwr, P.c14n(9, 'Gniazdo 1-9'), P.sp, P.leds('PWR')], rear: [P.c14n(1, 'IN')] };
+    case 'ats': return { front: [P.c14n(2, 'IN A/B'), { k: 'lcd', w: 80 }, P.leds('A', 'B', 'OUT'), P.mgmt('NET'), P.sp, P.c14n(6, 'OUT 1-6')], rear: none };
+    case 'cooling': return { front: [P.fans(height > 1 ? 6 : 4), P.sp, P.leds('PWR', 'ALM'), { k: 'lcd', w: 70 }], rear: [P.mgmt('TEMP'), P.sp, P.c14n(1, 'IN')] };
+    case 'monitor': return {
+      front: [P.leds('PWR', 'ALM', 'NET'), { k: 'lcd', w: 110 }, P.mgmt('NET'), P.con, P.usb, P.sp, P.rj(8, 'Czujnik 1-8', 1)],
+      rear: [P.slot(200, 'Styki bezpotencjałowe'), P.sp, P.c14n(1, 'IN')],
+    };
+    case 'rpi': return { front: [{ k: 'boards', n: 4, label: 'Pi' }], rear: none };
+    case 'modem': return {
+      front: [P.leds('PWR', 'WAN', 'LAN', 'WLAN'), P.vent(360)],
+      rear: [P.named(P.rj(1, 'WAN', 1), ['WAN']), P.rj(4, 'LAN 1-4', 1), P.named(P.sfp(1, 'PON', 1), ['PON']), P.usb, P.sp, P.c14n(1, 'DC IN')],
+    };
     case 'shelf': return { front: [P.vent(660)], rear: none };
     default: return { front: [P.note('Panel zaślepiający')], rear: none };
   }

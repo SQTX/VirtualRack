@@ -1,8 +1,10 @@
 'use strict';
 
 // ---------- Geometria ----------
-const U_H = 24, RACK_W = 300, GUT = 30, GAP = 48, PAD = 32, TITLE_H = 64, RACK_GAP = 72;
-const VIEW_W = GUT + RACK_W, BLOCK_W = VIEW_W * 2 + GAP;
+const U_H = 24, RACK_W = 300, GUT = 30, GAP = 48, PAD = 32, TITLE_H = 86, RACK_GAP = 72;
+const VIEW_W = GUT + RACK_W;
+const viewSides = () => (showRear ? SIDES : ['front']);
+const blockW = () => viewSides().length * VIEW_W + (viewSides().length - 1) * GAP;  // szerokość jednej szafy na rysunku
 const LBL_W = 116;  // szerokość strefy etykiety na klocku; reszta to miniatura panelu
 const SIDES = ['front', 'rear'];
 const SIDE_LABEL = { front: 'Przód', rear: 'Tył' };
@@ -22,6 +24,14 @@ const CATALOG = [
   { type: 'kvm',       label: 'Konsola KVM 1U',  height: 1, color: '#d9d4ea', fullDepth: true },
   { type: 'ups',       label: 'UPS 2U',          height: 2, color: '#f4e3b5', fullDepth: true },
   { type: 'pdu',       label: 'PDU 1U',          height: 1, color: '#eed9c2', fullDepth: false },
+  { type: 'strip',     label: 'Listwa zasilająca 1U', height: 1, color: '#e9dccb', fullDepth: false },
+  { type: 'ats',       label: 'Przełącznik ATS 1U', height: 1, color: '#e6d3b8', fullDepth: false },
+  { type: 'cooling',   label: 'Panel wentylacyjny 1U', height: 1, color: '#cfe6ee', fullDepth: false },
+  { type: 'cooling',   label: 'Panel wentylacyjny 2U', height: 2, color: '#cfe6ee', fullDepth: false },
+  { type: 'monitor',   label: 'Monitoring środowiska 1U', height: 1, color: '#dcead0', fullDepth: false },
+  { type: 'rpi',       label: 'Raspberry Pi ×4 (półka)', height: 1, color: '#dfe3e6', fullDepth: false },
+  { type: 'modem',     label: 'Modem / ONT (półka)', height: 1, color: '#e8e8e2', fullDepth: false },
+  { type: 'modem',     label: 'Mały router (półka)', height: 1, color: '#e8e8e2', fullDepth: false },
   { type: 'shelf',     label: 'Półka 1U',        height: 1, color: '#e9e9e9', fullDepth: true },
   { type: 'blank',     label: 'Zaślepka 1U',     height: 1, color: '#ffffff', fullDepth: false },
 ];
@@ -41,6 +51,9 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 .rack-title text{font-size:13px;font-weight:600}
 .rack-title{cursor:pointer}
 .rack-title.sel rect{stroke:#3b82f6;stroke-width:2}
+.rack-title .pill{fill:#eef6ff;stroke:#9cc3f0;stroke-width:1}
+.rack-title.sel .pill{stroke-width:1}
+.rack-title .pill-t{font-size:10px;font-weight:600;fill:#1f4e8c}
 .side-label{font-size:11px;fill:#6b7785}
 .frame{fill:#fff;stroke:#55606b;stroke-width:1.5}
 .inner{fill:#fbfcfd;stroke:#9aa5b1}
@@ -65,7 +78,8 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 `;
 
 // ---------- Stan ----------
-let state = { racks: [], links: [] };
+let doc = { projects: [] };            // wszystkie serwerownie (to trafia do pliku)
+let state = { racks: [], links: [] };  // bieżąca serwerownia - element doc.projects
 let selected = null;   // {kind:'rack'|'device', rackId, deviceId}
 let views = [];        // prostokąty widoków (przód/tył) do hit-testu
 let history = [];
@@ -73,6 +87,7 @@ let drag = null;
 let saveTimer = null;
 let pending = null;    // rozpoczęte połączenie: {dev, port, type}
 let showLinks = localStorage.getItem('virtualrack.showLinks') !== '0';
+let showRear = localStorage.getItem('virtualrack.showRear') !== '0';    // rysować widok tyłu szaf
 let routeSide = localStorage.getItem('virtualrack.routeSide') === '1';  // kable bokiem szafy zamiast łuków
 let lastClick = {};    // do wykrywania dwukliku (SVG jest przerysowywane przy każdym kliknięciu)
 
@@ -95,6 +110,7 @@ function findDevice(id) {
   }
   return null;
 }
+const LED_STATES = ['off', 'on', 'amber', 'red', 'blink'];
 const cableOf = id => CABLES.find(c => c.id === id) || CABLES[0];
 const linkColor = l => l.color || cableOf(l.type).color;  // własny kolor albo kolor rodzaju kabla
 const linkAt = (devId, portId) => state.links.find(l => [l.a, l.b].some(e => e.dev === devId && e.port === portId));
@@ -133,6 +149,7 @@ function linkAnchor(e) {
   const face = p ? p.face : 'front';
   const side = face === 'front' ? d.side : (d.side === 'front' ? 'rear' : 'front');
   const vi = views.findIndex(v => v.rack === rack && v.side === side), v = views[vi];
+  if (!v) return null;  // widok tyłu jest wyłączony
   const top = v.y + (rack.units - (d.u + d.height - 1)) * U_H, h = d.height * U_H;
   if (!p) return { x: v.x + RACK_W / 2, y: top + h / 2, vi };
   const { sx, sy } = miniScale(d, h);
@@ -241,6 +258,33 @@ function getMiniCss() {
   return miniCss;
 }
 
+// ---------- Czujniki szafy ----------
+// Wartości wpisywane ręcznie; docelowo może je uzupełniać zewnętrzny monitoring (pole value w JSON).
+const SENSOR_TYPES = {
+  temp:  { name: 'Temperatura',  short: 'T',  unit: '°C' },
+  hum:   { name: 'Wilgotność',   short: 'RH', unit: '%' },
+  power: { name: 'Pobór mocy',   short: 'P',  unit: 'kW' },
+  air:   { name: 'Przepływ powietrza', short: 'AIR', unit: 'm³/h' },
+  door:  { name: 'Drzwi',        short: 'Drzwi', unit: '' },
+  leak:  { name: 'Zalanie',      short: 'Zalanie', unit: '' },
+  smoke: { name: 'Dym',          short: 'Dym', unit: '' },
+};
+const sensorText = sn => {
+  const t = SENSOR_TYPES[sn.type];
+  return `${t.short} ${sn.value ? sn.value + (t.unit ? ' ' + t.unit : '') : '—'}`;
+};
+
+function sensorPills(sensors, x, y, maxW) {
+  let o = '', px = x;
+  for (const sn of sensors) {
+    const text = sensorText(sn), w = text.length * 6.2 + 14;
+    if (px + w > x + maxW) break;
+    o += `<rect class="pill" x="${px}" y="${y}" width="${w}" height="17" rx="8.5"/><text class="pill-t" x="${px + w / 2}" y="${y + 12}" text-anchor="middle">${esc(text)}</text>`;
+    px += w + 5;
+  }
+  return o;
+}
+
 // W widoku strony montażu widać przód urządzenia, w przeciwnym - jego tył (klocek "cień").
 function deviceSvg(rack, d, side, sx, top) {
   const y = top + (rack.units - (d.u + d.height - 1)) * U_H;
@@ -266,7 +310,7 @@ function backVisible(rack, d, rearLinked) {
 }
 
 function render() {
-  const n = state.racks.length;
+  const n = state.racks.length, BLOCK_W = blockW();
   const maxU = n ? Math.max(...state.racks.map(r => r.units)) : 0;
   views = [];
   let out = `<style>${SVG_CSS}${getMiniCss()}</style>`;
@@ -274,13 +318,15 @@ function render() {
   const rearLinked = new Set(state.links.flatMap(l => [l.a, l.b]).filter(e => e.port && e.port.startsWith('r:')).map(e => e.dev));
   state.racks.forEach((rack, i) => {
     const bx = PAD + i * (BLOCK_W + RACK_GAP);
+    const sensors = rack.sensors || [];
     const top = PAD + TITLE_H + (maxU - rack.units) * U_H;
     const h = rack.units * U_H;
     const selR = selected && selected.kind === 'rack' && selected.rackId === rack.id;
     out += `<g class="rack-title${selR ? ' sel' : ''}" data-rack="${esc(rack.id)}">`
       + `<rect x="${bx + GUT - 6}" y="${top - TITLE_H + 6}" width="${BLOCK_W - GUT + 12}" height="28" rx="4"/>`
-      + `<text x="${bx + GUT + (BLOCK_W - GUT) / 2}" y="${top - TITLE_H + 25}" text-anchor="middle">${esc(rack.name)} · ${rack.units}U</text></g>`;
-    SIDES.forEach((side, j) => {
+      + `<text x="${bx + GUT + (BLOCK_W - GUT) / 2}" y="${top - TITLE_H + 25}" text-anchor="middle">${esc(rack.name)} · ${rack.units}U</text>`
+      + sensorPills(sensors, bx + GUT - 6, top - TITLE_H + 40, BLOCK_W - GUT + 12) + '</g>';
+    viewSides().forEach((side, j) => {
       const sx = bx + j * (VIEW_W + GAP) + GUT;
       views.push({ rack, side, x: sx, y: top, w: RACK_W, h });
       out += `<text class="side-label" x="${sx + RACK_W / 2}" y="${top - 12}" text-anchor="middle">${SIDE_LABEL[side]}</text>`;
@@ -343,7 +389,26 @@ function renderProps() {
       <label class="field"><span>Nazwa szafy</span><input id="p-name" type="text" value="${esc(rack.name)}"></label>
       <label class="field row"><span>Wysokość</span><input id="p-units" type="number" min="1" max="60" value="${rack.units}"> U</label>
       <p class="hint">Urządzeń: ${rack.devices.length}</p>
-      <button id="p-del" class="danger">Usuń szafę</button>`;
+      <button id="p-del" class="danger">Usuń szafę</button>
+      <h2 class="sub">Czujniki</h2>
+      <div id="p-sensors">${(rack.sensors || []).map(sn => `<div class="sensor" data-id="${esc(sn.id)}">
+        <span>${esc(SENSOR_TYPES[sn.type].name)}</span>
+        <input type="text" maxlength="12" value="${esc(sn.value)}" placeholder="—"><small>${esc(SENSOR_TYPES[sn.type].unit)}</small>
+        <button title="Usuń czujnik">✕</button></div>`).join('')}</div>
+      <div class="field row"><select id="p-sensor-type">${Object.entries(SENSOR_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select>
+        <button id="p-sensor-add">Dodaj</button></div>
+      <p class="hint">Wartość wpisujesz ręcznie. Pokazuje się nad szafą.</p>`;
+    document.getElementById('p-sensor-add').onclick = () => mutate(() => {
+      (rack.sensors = rack.sensors || []).push({ id: uid(), type: document.getElementById('p-sensor-type').value, value: '' });
+    });
+    document.getElementById('p-sensors').onchange = e => {
+      const row = e.target.closest('.sensor');
+      if (row) mutate(() => { rack.sensors.find(x => x.id === row.dataset.id).value = e.target.value.trim(); });
+    };
+    document.getElementById('p-sensors').onclick = e => {
+      const row = e.target.closest('.sensor');
+      if (row && e.target.tagName === 'BUTTON') mutate(() => { rack.sensors = rack.sensors.filter(x => x.id !== row.dataset.id); });
+    };
     document.getElementById('p-name').onchange = e => mutate(() => { rack.name = e.target.value.trim() || rack.name; });
     document.getElementById('p-units').onchange = e => {
       const units = Math.round(Number(e.target.value));
@@ -408,6 +473,8 @@ function refresh() {
   renderProps();
   document.getElementById('pending').hidden = !pending;
   if (pending) document.getElementById('pending-text').textContent = `Łączenie: ${endText(pending)} · ${cableOf(pending.type).name} → kliknij port docelowy`;
+  renderProjects();
+  document.getElementById('toggle-rear').classList.toggle('on', showRear);
   document.getElementById('toggle-links').classList.toggle('on', showLinks);
   document.getElementById('toggle-route').classList.toggle('on', routeSide);
   document.getElementById('toggle-route').disabled = !showLinks;
@@ -426,7 +493,9 @@ function mutate(fn) {
 
 function undo() {
   if (!history.length) return;
-  state = JSON.parse(history.pop());
+  const prev = JSON.parse(history.pop());
+  doc.projects[doc.projects.indexOf(state)] = prev;
+  state = prev;
   selected = null;
   refresh();
   scheduleSave();
@@ -448,7 +517,7 @@ function scheduleSave() {
 }
 
 async function save() {
-  const body = JSON.stringify(state);
+  const body = JSON.stringify(doc);
   try {
     const res = await fetch('api/layout', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
     if (!res.ok) throw new Error(res.status);
@@ -459,12 +528,22 @@ async function save() {
   }
 }
 
+// Plik: { projects: [serwerownia, ...] }. Stary format (sam układ z "racks") staje się jedną serwerownią.
+function normalizeDoc(data) {
+  if (data && Array.isArray(data.projects)) return { projects: data.projects.map(normalize) };
+  return { projects: [normalize(data)] };
+}
+
 function normalize(data) {
   if (!data || !Array.isArray(data.racks)) throw new Error('Zły format pliku');
   const racks = data.racks.map(r => ({
       id: String(r.id || uid()),
       name: String(r.name || 'Szafa'),
       units: Math.min(60, Math.max(1, Math.round(Number(r.units)) || 42)),
+      ...(Array.isArray(r.sensors) ? {
+        sensors: r.sensors.filter(x => x && SENSOR_TYPES[x.type])
+          .map(x => ({ id: String(x.id || uid()), type: x.type, value: String(x.value == null ? '' : x.value).slice(0, 12) })),
+      } : {}),
       devices: (Array.isArray(r.devices) ? r.devices : []).map(d => ({
         id: String(d.id || uid()),
         type: String(d.type || 'blank'),
@@ -480,6 +559,9 @@ function normalize(data) {
             .filter(([, v]) => v && typeof v.label === 'string' && v.label)
             .map(([k, v]) => [k, { label: v.label }])),
         } : {}),
+        ...(d.leds && typeof d.leds === 'object' ? {
+          leds: Object.fromEntries(Object.entries(d.leds).filter(([, v]) => LED_STATES.includes(v))),
+        } : {}),
       })),
     }));
   const ids = new Set(racks.flatMap(r => r.devices.map(d => d.id)));
@@ -494,7 +576,7 @@ function normalize(data) {
       ...(typeof l.name === 'string' && l.name.trim() ? { name: l.name.trim().slice(0, 60) } : {}),
       ...(/^#[0-9a-fA-F]{6}$/.test(l.color) ? { color: l.color } : {}),
     }));
-  return { racks, links };
+  return { id: String(data.id || uid()), name: String(data.name || 'Serwerownia 1').slice(0, 60), racks, links };
 }
 
 function demoLayout() {
@@ -503,6 +585,7 @@ function demoLayout() {
     return { id: uid(), type: t.type, label: labelOverride || t.label, u, height: t.height, side, fullDepth: t.fullDepth, color: t.color };
   };
   return {
+    id: uid(), name: 'Serwerownia 1',
     links: [],
     racks: [{
       id: uid(), name: 'Szafa 1', units: 42,
@@ -524,14 +607,55 @@ async function load() {
   try {
     const res = await fetch('api/layout');
     if (!res.ok) throw new Error(res.status);
-    state = normalize(await res.json());
-    if (!state.racks.length) state = demoLayout();
+    const data = await res.json();
+    // pusty plik (świeża instalacja) -> przykładowa serwerownia
+    doc = (data.projects || data.racks || []).length ? normalizeDoc(data) : { projects: [demoLayout()] };
   } catch (e) {
-    try { state = normalize(JSON.parse(localStorage.getItem('virtualrack.layout'))); }
-    catch (_) { state = demoLayout(); }
+    try { doc = normalizeDoc(JSON.parse(localStorage.getItem('virtualrack.layout'))); }
+    catch (_) { doc = { projects: [demoLayout()] }; }
   }
+  if (!doc.projects.length) doc.projects.push(demoLayout());
+  state = doc.projects.find(p => p.id === localStorage.getItem('virtualrack.project')) || doc.projects[0];
   refresh();
 }
+
+// ---------- Serwerownie (projekty) ----------
+function switchProject(project) {
+  state = project;
+  history = [];          // cofanie działa w obrębie jednej serwerowni
+  selected = null;
+  pending = null;
+  if (isDeviceViewOpen()) closeDeviceView();
+  localStorage.setItem('virtualrack.project', project.id);
+  refresh();
+}
+
+function renderProjects() {
+  const sel = document.getElementById('project');
+  sel.innerHTML = doc.projects.map(p => `<option value="${esc(p.id)}"${p === state ? ' selected' : ''}>${esc(p.name)} (${p.racks.length})</option>`).join('');
+}
+
+document.getElementById('project').onchange = e => switchProject(doc.projects.find(p => p.id === e.target.value));
+document.getElementById('project-new').onclick = () => {
+  const name = (prompt('Nazwa nowej serwerowni:', `Serwerownia ${doc.projects.length + 1}`) || '').trim();
+  if (!name) return;
+  const project = { id: uid(), name: name.slice(0, 60), racks: [], links: [] };
+  doc.projects.push(project);
+  switchProject(project);
+  scheduleSave();
+};
+document.getElementById('project-rename').onclick = () => {
+  const name = (prompt('Nazwa serwerowni:', state.name) || '').trim();
+  if (name) mutate(() => { state.name = name.slice(0, 60); });
+};
+document.getElementById('project-delete').onclick = () => {
+  const devices = state.racks.reduce((n, r) => n + r.devices.length, 0);
+  if (!confirm(`Usunąć serwerownię "${state.name}" (szaf: ${state.racks.length}, urządzeń: ${devices})? Tego nie da się cofnąć.`)) return;
+  doc.projects = doc.projects.filter(p => p !== state);
+  if (!doc.projects.length) doc.projects.push({ id: uid(), name: 'Serwerownia 1', racks: [], links: [] });
+  switchProject(doc.projects[0]);
+  scheduleSave();
+};
 
 // ---------- Przeciąganie ----------
 function locate(ev) {
@@ -648,7 +772,7 @@ function buildPalette() {
     let list = groups[tpl.vendor];
     if (!list) {
       list = groups[tpl.vendor] = document.createElement('details');
-      list.open = true;
+      list.open = tpl.vendor === 'Ogólne';
       const sum = document.createElement('summary');
       sum.textContent = tpl.vendor;
       list.appendChild(sum);
@@ -656,6 +780,7 @@ function buildPalette() {
     }
     const el = document.createElement('div');
     el.className = 'pal-item';
+    el.dataset.text = `${tpl.vendor} ${tpl.label} ${tpl.type}`.toLowerCase();
     el.innerHTML = `<span class="pal-swatch" style="background:${tpl.color}${tpl.accent ? ';border-left:4px solid ' + tpl.accent : ''}"></span><span>${esc(tpl.label)}</span><span class="pal-u">${tpl.height}U</span>`;
     el.addEventListener('pointerdown', ev => {
       if (ev.button !== 0) return;
@@ -665,6 +790,21 @@ function buildPalette() {
     list.appendChild(el);
   });
 }
+
+// szukanie w palecie: pokazuje pasujące pozycje i rozwija ich grupy
+document.getElementById('palette-filter').oninput = e => {
+  const q = e.target.value.trim().toLowerCase();
+  document.querySelectorAll('#palette-list details').forEach(group => {
+    let any = false;
+    group.querySelectorAll('.pal-item').forEach(el => {
+      const hit = !q || el.dataset.text.includes(q);
+      el.hidden = !hit;
+      any = any || hit;
+    });
+    group.hidden = !any;
+    if (q) group.open = any;
+  });
+};
 
 // ---------- Pasek narzędzi ----------
 function download(name, text, mime) {
@@ -691,6 +831,11 @@ document.getElementById('toggle-links').onclick = () => {
   if (!showLinks && selected && selected.kind === 'link') selected = null;
   refresh();
 };
+document.getElementById('toggle-rear').onclick = () => {
+  showRear = !showRear;
+  localStorage.setItem('virtualrack.showRear', showRear ? '1' : '0');
+  refresh();
+};
 document.getElementById('toggle-route').onclick = () => {
   routeSide = !routeSide;
   localStorage.setItem('virtualrack.routeSide', routeSide ? '1' : '0');
@@ -706,15 +851,18 @@ document.getElementById('export-svg').onclick = () => {
   render();
   download('szafy.svg', text, 'image/svg+xml');
 };
-document.getElementById('export-json').onclick = () => download('szafy.json', JSON.stringify(state, null, 2), 'application/json');
+document.getElementById('export-json').onclick = () => download(`${state.name}.json`, JSON.stringify(state, null, 2), 'application/json');
 document.getElementById('import-json').onclick = () => document.getElementById('import-file').click();
 document.getElementById('import-file').onchange = async e => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
   try {
-    const next = normalize(JSON.parse(await file.text()));
-    mutate(() => { state = next; selected = null; });
+    // plik z jedną serwerownią (albo pierwsza z pliku wielu) zastępuje zawartość bieżącej
+    const data = JSON.parse(await file.text());
+    const next = normalize(Array.isArray(data.projects) ? data.projects[0] : data);
+    if (state.racks.length && !confirm(`Zastąpić zawartość serwerowni "${state.name}" danymi z pliku?`)) return;
+    mutate(() => { state.racks = next.racks; state.links = next.links; selected = null; });
   } catch (err) {
     fail('Import nieudany: ' + err.message);
   }

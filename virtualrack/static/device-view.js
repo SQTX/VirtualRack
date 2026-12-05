@@ -17,8 +17,12 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 .dark{fill:#2a3138;stroke:#0d1114}
 .plate{fill:#eef1f4;stroke:#3e4852;stroke-width:.8}
 .line{stroke:#3e4852;stroke-width:.8;fill:none}
-.led{fill:#2fa84f}
-.led.amber{fill:#e0a020}
+.led{fill:#7d8792;stroke:#3e4852;stroke-width:.5;cursor:pointer}
+.led.on,.led.blink{fill:#2fd15a}
+.led.amber{fill:#f0a020}
+.led.red{fill:#e5383b}
+.pt.up .pin{fill:#39e75f}
+.pt.up .sfp{fill:#3d9a5c}
 .btn{fill:#dfe4e9;stroke:#3e4852}
 .blue{fill:#3b6fb5;stroke:#22446f}
 .tiny{font-size:8px;fill:#3e4852}
@@ -42,7 +46,6 @@ text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill
 const dvRj45 = (x, y) =>
   `<rect class="port" x="${x}" y="${y}" width="18" height="15" rx="1.5"/><rect class="pin" x="${x + 4}" y="${y + 2}" width="10" height="3"/>`;
 const dvUsb = (x, y) => `<rect class="port" x="${x}" y="${y}" width="16" height="8" rx="1"/>`;
-const dvLed = (x, y, amber) => `<circle class="led${amber ? ' amber' : ''}" cx="${x}" cy="${y}" r="3"/>`;
 const dvTxt = (x, y, t, inv) => `<text class="tiny${inv ? ' inv' : ''}" x="${x}" y="${y}" text-anchor="middle">${t}</text>`;
 
 function dvFan(cx, cy, r) {
@@ -66,7 +69,13 @@ const dvC14 = (x, y) =>
 // ---------- Kontekst rysowania: zbiera porty (id, nazwa, rodzaj, położenie) ----------
 function dvCtx(face) {
   return {
-    face, dy: 0, ports: [], seen: {}, ac: 0,
+    face, dy: 0, ports: [], seen: {}, ac: 0, ledSeen: {},
+    // dioda: domyślnie zgaszona, chyba że to zasilanie (on). Stan per urządzenie trzyma d.leds.
+    led(name, x, y, on) {
+      const count = (this.ledSeen[name] = (this.ledSeen[name] || 0) + 1);
+      const nm = count > 1 ? `${name} #${count}` : name;
+      return `<circle class="led${on ? ' on' : ''}" data-led="${esc(this.face[0] + ':' + nm)}" data-name="${esc(nm)}" data-on="${on ? 1 : 0}" cx="${x}" cy="${y}" r="3"><title>${esc(nm)}</title></circle>`;
+    },
     port(kind, name, x, y, w, h, shape) {
       const count = (this.seen[name] = (this.seen[name] || 0) + 1);
       const nm = count > 1 ? `${name} #${count}` : name;
@@ -92,7 +101,7 @@ function dvPsu(x, y, w, h, n, ctx) {
   return `<rect class="plate" x="${x}" y="${y}" width="${w}" height="${h}" rx="2"/>`
     + dvFan(x + 28, cy, Math.min(20, h / 2 - 5))
     + ctx.port('power', 'PSU' + n, x + 58, cy - 12, 34, 24, dvC14(x + 58, cy - 12))
-    + dvLed(x + w - 10, y + 9) + dvTxt(x + w - 16, y + h - 5, 'PSU' + n);
+    + ctx.led('PSU' + n, x + w - 10, y + 9, true) + dvTxt(x + w - 16, y + h - 5, 'PSU' + n);
 }
 
 // ---------- Elementy paneli ----------
@@ -135,11 +144,11 @@ const DV_ITEMS = {
   usb: { w: () => 16, draw: (it, x, H) => (it.n === 2 ? dvUsb(x, H / 2 - 11) + dvUsb(x, H / 2 + 3) : dvUsb(x, H / 2 - 4)) },
   leds: {
     w: it => it.labels.length * 26,
-    draw: (it, x, H) => it.labels.map((t, k) => dvLed(x + 13 + k * 26, H / 2 - 4, t === 'ALM') + dvTxt(x + 13 + k * 26, H / 2 + 12, esc(t))).join(''),
+    draw: (it, x, H, ctx) => it.labels.map((t, k) => ctx.led(t, x + 13 + k * 26, H / 2 - 4, /^(PWR|POWER)$/.test(t)) + dvTxt(x + 13 + k * 26, H / 2 + 12, esc(t))).join(''),
   },
   bays: {
     w: it => Math.ceil(it.n / it.rows) * (it.bw + 4) - 4,
-    draw(it, x, H) {
+    draw(it, x, H, ctx) {
       const cols = Math.ceil(it.n / it.rows), bh = (H - 16) / it.rows - 4;
       let o = '';
       for (let r = 0; r < it.rows; r++)
@@ -148,7 +157,7 @@ const DV_ITEMS = {
           o += `<rect class="plate" x="${bx}" y="${by}" width="${it.bw}" height="${bh}" rx="2"/>`
             + (it.bw > 30 ? `<rect class="dark" x="${bx + 4}" y="${by + 4}" width="7" height="${bh - 8}" rx="1"/>`
               : `<rect class="dark" x="${bx + 3}" y="${by + bh - 12}" width="${it.bw - 6}" height="8" rx="1"/>`)
-            + dvLed(bx + it.bw - 7, by + 7);
+            + ctx.led('Dysk ' + (r * cols + c + 1), bx + it.bw - 7, by + 7, false);
         }
       return o;
     },
@@ -176,7 +185,24 @@ const DV_ITEMS = {
     },
   },
   vent: { w: it => it.w, draw: (it, x, H) => dvVent(x, 16, it.w, H - 30) },
-  power: { w: () => 20, draw: (it, x, H) => `<circle class="btn" cx="${x + 10}" cy="${H / 2}" r="9"/><circle class="led" cx="${x + 10}" cy="${H / 2}" r="3"/>` },
+  power: { w: () => 20, draw: (it, x, H, ctx) => `<circle class="btn" cx="${x + 10}" cy="${H / 2}" r="9"/>` + ctx.led('Zasilanie', x + 10, H / 2, true) },
+  // płytki na półce (np. Raspberry Pi): każda z portem Ethernet, USB i diodami
+  boards: {
+    w: it => it.n * 150 - 10,
+    draw(it, x, H, ctx) {
+      let o = '';
+      for (let k = 0; k < it.n; k++) {
+        const bx = x + k * 150, cy = H / 2;
+        o += `<rect x="${bx}" y="${cy - 24}" width="140" height="48" rx="3" fill="#2f8f4e" stroke="#1d5c32"/>`
+          + ctx.port('rj45', `${it.label || 'Pi'} ${k + 1} ETH`, bx + 8, cy - 8, 18, 15, dvRj45(bx + 8, cy - 8))
+          + dvUsb(bx + 34, cy - 11) + dvUsb(bx + 34, cy + 3)
+          + `<rect class="dark" x="${bx + 62}" y="${cy - 12}" width="34" height="24" rx="2"/>`
+          + ctx.led(`${it.label || 'Pi'} ${k + 1} PWR`, bx + 110, cy - 8, true) + ctx.led(`${it.label || 'Pi'} ${k + 1} ACT`, bx + 110, cy + 8, false)
+          + dvTxt(bx + 124, cy + 3, (it.label || 'Pi') + ' ' + (k + 1), true);
+      }
+      return o;
+    },
+  },
   vga: { w: () => 34, draw: (it, x, H) => `<rect class="blue" x="${x}" y="${H / 2 - 9}" width="34" height="17" rx="3"/>` + dvTxt(x + 17, H / 2 + 20, 'VGA') },
   c14: {
     w: it => (it.n || 1) * 40 - 6,
@@ -277,7 +303,8 @@ function dvSvg(d) {
 const DV_TYPE = {
   server: 'Serwer', storage: 'Macierz dyskowa', switch: 'Switch', router: 'Router', firewall: 'Firewall',
   patch: 'Patch panel', organizer: 'Organizator kabli', kvm: 'Konsola KVM', ups: 'UPS', pdu: 'Listwa PDU',
-  shelf: 'Półka', blank: 'Zaślepka',
+  shelf: 'Półka', blank: 'Zaślepka', strip: 'Listwa zasilająca', ats: 'Przełącznik ATS', cooling: 'Chłodzenie',
+  monitor: 'Monitoring środowiska', rpi: 'Raspberry Pi', modem: 'Modem / router',
 };
 let dvZoom = 1;
 let dvCur = null;     // id oglądanego urządzenia
@@ -286,6 +313,8 @@ let dvNote = '';      // komunikat w panelu portu
 let dvCable = {};     // ostatnio wybrany kabel dla danego rodzaju portu
 
 const dvEl = id => document.getElementById(id);
+const DV_LED_NAME = { off: 'zgaszona', on: 'świeci (zielona)', amber: 'pomarańczowa', red: 'czerwona', blink: 'miga' };
+const dvLedState = (d, el) => (d.leds && d.leds[el.dataset.led]) || (el.dataset.on === '1' ? 'on' : 'off');
 
 function dvApplyZoom() {
   const el = document.querySelector('#dv-stage svg');
@@ -320,11 +349,18 @@ function dvRender() {
   dvEl('dv-stage').querySelectorAll('.pt').forEach(g => {
     const id = g.dataset.port, link = linkAt(d.id, id), label = portLabel(d, id);
     if (label) g.classList.add('lab');
-    if (link) { g.classList.add('linked'); g.querySelector('.hit').style.stroke = linkColor(link); }
+    if (link) { g.classList.add('linked', 'up'); g.querySelector('.hit').style.stroke = linkColor(link); }
     if (pending && pending.dev === d.id && pending.port === id) g.classList.add('pend');
     if (id === dvSel) g.classList.add('sel');
     g.querySelector('title').textContent = ports[id].name + (label ? ` – ${label}` : '')
       + (link ? ` → ${endText(otherEnd(link, d.id, id))}` : '');
+  });
+
+  // diody: stan zapisany dla urządzenia albo domyślny (zasilanie świeci, reszta zgaszona)
+  dvEl('dv-stage').querySelectorAll('[data-led]').forEach(el => {
+    const st = dvLedState(d, el);
+    el.setAttribute('class', 'led' + (st === 'off' ? '' : ' ' + st));
+    el.querySelector('title').textContent = `${el.dataset.name}: ${DV_LED_NAME[st]} (kliknij, żeby zmienić)`;
   });
 
   const pend = dvEl('dv-pending');
@@ -347,7 +383,7 @@ function dvRender() {
 function dvRenderPort(d, ports) {
   const box = dvEl('dv-port');
   if (!dvSel) {
-    box.innerHTML = `<p class="hint">${dvNote ? `<b class="dv-note">${esc(dvNote)}</b><br>` : ''}Kliknij port na rysunku, żeby go podpisać albo połączyć.</p>`;
+    box.innerHTML = `<p class="hint">${dvNote ? `<b class="dv-note">${esc(dvNote)}</b><br>` : ''}Kliknij port na rysunku, żeby go podpisać albo połączyć. Kliknij diodę, żeby przełączyć jej stan.</p>`;
     return;
   }
   const p = ports[dvSel], link = linkAt(d.id, p.id), cables = dvCablesFor(p.kind);
@@ -438,7 +474,16 @@ function dvPortClick(portId) {
   dvRender();
 }
 
-dvEl('dv-stage').addEventListener('click', ev => { const g = ev.target.closest('.pt'); if (g) dvPortClick(g.dataset.port); });
+dvEl('dv-stage').addEventListener('click', ev => {
+  const led = ev.target.closest('[data-led]');
+  if (led) {  // klik w diodę przełącza jej stan: zgaszona -> zielona -> pomarańczowa -> czerwona -> miga
+    const { d } = findDevice(dvCur);
+    const next = LED_STATES[(LED_STATES.indexOf(dvLedState(d, led)) + 1) % LED_STATES.length];
+    return mutate(() => { (d.leds = d.leds || {})[led.dataset.led] = next; });
+  }
+  const g = ev.target.closest('.pt');
+  if (g) dvPortClick(g.dataset.port);
+});
 dvEl('dv-table').addEventListener('click', ev => { const tr = ev.target.closest('tr[data-port]'); if (tr) { dvSel = tr.dataset.port; dvNote = ''; dvRender(); } });
 dvEl('dv-close').onclick = closeDeviceView;
 dvEl('dv-modal').addEventListener('pointerdown', ev => { if (ev.target.id === 'dv-modal') closeDeviceView(); });
