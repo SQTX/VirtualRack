@@ -113,7 +113,13 @@ const LINK_HEAD = ['Kabel', 'A: szafa', 'A: urządzenie', 'A: port', 'A: opis', 
 
 // ---------- CSV (średnik + BOM, żeby Excel otwierał od razu) ----------
 function toCsv(head, rows) {
-  const cell = v => { const t = String(v == null ? '' : v); return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  // Wartość zaczynającą się od = + - @ (lub tabulatora / CR) arkusz potraktowałby jako formułę -
+  // apostrof na początku wymusza zwykły tekst (ochrona przed CSV injection, np. z zaimportowanego pliku).
+  const cell = v => {
+    let t = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
   return '﻿' + [head, ...rows].map(r => r.map(cell).join(';')).join('\r\n') + '\r\n';
 }
 
